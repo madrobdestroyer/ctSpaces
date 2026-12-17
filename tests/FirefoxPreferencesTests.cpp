@@ -4,6 +4,7 @@
 #include "../FirefoxPreferences.h"
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 namespace fs = std::filesystem;
 static unsigned checks = 0;
@@ -20,9 +21,138 @@ static void Write(const fs::path &path, const std::string &value) {
   output << value;
   if (!output) throw std::runtime_error("fixture write failed");
 }
+
+static BY_HANDLE_FILE_INFORMATION FileInformation(const fs::path &path) {
+  HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  BY_HANDLE_FILE_INFORMATION result{};
+  const bool queried = file != INVALID_HANDLE_VALUE && GetFileInformationByHandle(file, &result);
+  if (file != INVALID_HANDLE_VALUE)
+    CloseHandle(file);
+  Check(queried, "Could not obtain private Firefox preference metadata");
+  return result;
+}
+
+static bool SameFileInformation(const BY_HANDLE_FILE_INFORMATION &before,
+                                const BY_HANDLE_FILE_INFORMATION &after) {
+  return before.dwVolumeSerialNumber == after.dwVolumeSerialNumber &&
+         before.nFileIndexHigh == after.nFileIndexHigh &&
+         before.nFileIndexLow == after.nFileIndexLow &&
+         before.dwFileAttributes == after.dwFileAttributes &&
+         CompareFileTime(&before.ftCreationTime, &after.ftCreationTime) == 0 &&
+         CompareFileTime(&before.ftLastWriteTime, &after.ftLastWriteTime) == 0;
+}
+
+static void RunFirefoxStartupRound(const fs::path &fixture, unsigned round) {
+  constexpr const char *labels[] = {
+      "locked-correct-restore-enabled", "locked-correct-restore-disabled",
+      "read-only-correct-startup-file", "locked-matching-duplicate-startup-rows",
+      "locked-bom-escaped-startup-key", "locked-disabled-mixed-matching-and-stale-rows",
+      "read-only-missing-startup-row", "exact-limit-correct-locked-startup",
+      "writable-correct-file-id-and-timestamps", "companion-prefs-kept-on-no-op-and-change",
+  };
+  const auto js = fixture / L"user.js";
+  const auto prefs = fixture / L"prefs.js";
+  const std::string enabled = "user_pref(\"browser.startup.page\", 3);\r\n";
+  const std::string disabled = "user_pref(\"browser.startup.page\", 1);\r\n";
+  const std::string sibling = "// Independent Firefox settings\r\nuser_pref(\"browser.startup.page\", 9);\r\n";
+  std::string original = enabled;
+  std::optional<std::string> retryExpected;
+  const bool readOnly = round == 3 || round == 7;
+  const bool locked = round == 1 || round == 2 || round == 4 || round == 5 || round == 6 || round == 8;
+  const bool restore = round != 2 && round != 6;
+  switch (round) {
+  case 2:
+    original = disabled;
+    break;
+  case 3:
+    original += "// Existing reader can open a read-only user.js\r\n";
+    break;
+  case 4:
+    original += "user_pref /* existing alias spacing */ ('browser.startup.page', 3);\r\n";
+    break;
+  case 5:
+    original = "\xEF\xBB\xBF" "// caf\xC3\xA9\n"
+               "user_pref(\"browser\\u002estartup\\x2epage\", 3);\n";
+    break;
+  case 6:
+    original = disabled + enabled;
+    retryExpected = disabled + disabled;
+    break;
+  case 7:
+    original = "// Existing user preferences\r\nuser_pref(\"private.keep\", 123);\r\n";
+    retryExpected = original + enabled;
+    break;
+  case 8:
+    original.resize(firefox_preferences::kMaximumUserJsBytes, ' ');
+    break;
+  case 9:
+    original += "\r\n// Existing settings retain timestamps and file identity\r\n";
+    break;
+  case 10:
+    Write(prefs, sibling);
+    break;
+  }
+  Write(js, original);
+  const DWORD attributes = GetFileAttributesW(js.c_str());
+  Check(attributes != INVALID_FILE_ATTRIBUTES, "Private Firefox startup file exists");
+  if (readOnly)
+    Check(SetFileAttributesW(js.c_str(), attributes | FILE_ATTRIBUTE_READONLY), "Set a private read-only preference fixture");
+  const auto metadata = FileInformation(js);
+  HANDLE reader = INVALID_HANDLE_VALUE;
+  if (locked) {
+    reader = CreateFileW(js.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    Check(reader != INVALID_HANDLE_VALUE, "Hold a private reader that forbids replacement");
+  }
+  std::wstring details;
+  const bool updated = firefox_preferences::UpdateStartupPreferenceFile(fixture, restore, &details);
+  if (reader != INVALID_HANDLE_VALUE)
+    CloseHandle(reader);
+  const bool identical = SameFileInformation(metadata, FileInformation(js));
+  std::cout << "APP_FIREFOX_ROUND round=" << round << " case=" << labels[round - 1] << '\n';
+  std::cout << "FIREFOX_STARTUP allowed=" << updated << " expected=" << !retryExpected
+            << " same_identity_and_times=" << identical << '\n';
+  Check(updated == !retryExpected, "An already-correct startup choice succeeds while a prohibited change is refused");
+  Check(identical && Read(js) == original, "No-op or refused edit preserves the exact startup file and metadata");
+  if (retryExpected) {
+    if (readOnly)
+      Check(SetFileAttributesW(js.c_str(), attributes), "Release the private file's read-only attribute");
+    Check(firefox_preferences::UpdateStartupPreferenceFile(fixture, restore, &details) && Read(js) == *retryExpected,
+          "Unlocked retry still commits the expected startup edit");
+  }
+  if (round == 10) {
+    Check(Read(prefs) == sibling, "The no-op leaves Firefox's own preference file byte-exact");
+    Check(firefox_preferences::UpdateStartupPreferenceFile(fixture, false, &details) &&
+              Read(js) == disabled && Read(prefs) == sibling,
+          "A required startup change leaves Firefox's own preference file byte-exact");
+  }
+  const auto entries = std::distance(fs::directory_iterator(fixture), fs::directory_iterator{});
+  Check(entries == (round == 10 ? 2 : 1), "No private Firefox staging or recovery file remains");
+  std::cout << "Firefox startup case: " << checks << " checks, 0 failures.\n";
+}
+
+#include "FirefoxLayoutEdgeCases.inl"
+
 int wmain(int argc, wchar_t **argv) {
   fs::path fixture;
   try {
+    const bool layoutEdge=argc == 3 && std::wstring_view(argv[1]) == L"--firefox-layout-edge";
+    if (layoutEdge || (argc == 3 && std::wstring_view(argv[1]) == L"--firefox-round-x")) {
+      const std::wstring_view value = argv[2];
+      unsigned round = 0;
+      if (value == L"10") round = 10;
+      else if (value.size() == 1 && value.front() >= L'1' && value.front() <= L'9')
+        round = static_cast<unsigned>(value.front() - L'0');
+      if (round == 0) return 2;
+      fixture = fs::temp_directory_path() /
+          (L"ctSpaces-firefox-startup-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+           std::to_wstring(GetTickCount64()));
+      Check(fs::create_directory(fixture), "Fresh round-specific Firefox fixture created");
+      if (layoutEdge) RunFirefoxLayoutEdge(fixture,round);
+      else RunFirefoxStartupRound(fixture, round);
+      return 0;
+    }
     if (argc != 1 && argc != 2) return 2;
     struct Case { const char *input; const char *expected; bool restore; };
     const Case cases[] = {

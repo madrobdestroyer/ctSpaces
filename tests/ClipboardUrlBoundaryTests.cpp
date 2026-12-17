@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <vector>
 #include <algorithm>
+#include "../WebAddress.h"
 #pragma comment(lib,"winhttp.lib")
 static HWND g_hGui=nullptr;
 static unsigned opens=0,closes=0,locks=0,unlocks=0;
@@ -74,6 +75,15 @@ int main(){try{
  std::cout<<std::unitbuf;SetErrorMode(SEM_NOGPFAULTERRORBOX|SEM_FAILCRITICALERRORS);
  const std::wstring url=L"https://example.test/path?x=1&y=two";
  Case("ordinary HTTPS",url,true,url);
+ Case("single-letter local host",L"HTTP://w",true,L"HTTP://w");
+ Case("colon inside host-only query",L"https://example.test?time=09:00",true,L"https://example.test?time=09:00");
+ Case("IPv6 and colon inside fragment",L"https://[::1]#at:123",true,L"https://[::1]#at:123");
+ Case("missing host before port",L"https://:443/path",true,std::nullopt);
+ Case("empty host after user info",L"http://name@/path",true,std::nullopt);
+ Case("non-decimal port",L"https://example.test:44x/",true,std::nullopt);
+ Case("oversized port",L"https://example.test:65536/",true,std::nullopt);
+ Case("two IPv6 abbreviations",L"http://[a::b::c]/",true,std::nullopt);
+ Case("extra characters after IPv6",L"https://[::1]oops/path",true,std::nullopt);
  Case("trimmed HTTPS",L"  \t"+url+L" \t",true,url);
  Case("unterminated short allocation",L"AAAAAAAA",false,std::nullopt);
  Case("unterminated URL allocation",L"https://example.test",false,std::nullopt);
@@ -91,6 +101,13 @@ int main(){try{
  Case("overlong web URL",longest+L"a",true,std::nullopt);
  Case("non-web URL",L"file:///C:/private.txt",true,std::nullopt);
  Case("line-break URL",L"https://example.test/\r\nignored",true,std::nullopt);
+ Case("two copied addresses",url+L" https://other.test",true,std::nullopt);
+ Case("space in copied hostname",L"https://west office.test/path",true,std::nullopt);
+ Case("tab in copied pathname",L"https://example.test/a\tb",true,std::nullopt);
+ Case("pasted HTML tag",L"https://example.test/<tag>",true,std::nullopt);
+ Case("backslash in host",L"https://one.test\\two",true,std::nullopt);
+ const std::wstring encoded=L"https://\u6771\u4eac.test/path%20with%20spaces#anchor";
+ Case("trimmed encoded spaces on international host",L" \r\n"+encoded+L"\t ",true,encoded);
  Check(g_hGui==nullptr,"Fixture creates no HWNDs and never requests presentation or device input");
  std::cout<<"Clipboard URL boundary: "<<checks<<" checks, "<<scenarios<<" scenarios, "<<failures<<" failures; caught access violations="<<caughtAccessViolations<<"; real clipboard/network/process/input=0.\n";return failures?1:0;
 }catch(const std::exception &e){std::cerr<<"Clipboard boundary setup failure: "<<e.what()<<'\n';return 2;}}

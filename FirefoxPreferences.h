@@ -169,12 +169,13 @@ inline bool UpdateStartupPreferenceFile(const std::filesystem::path &profile,
     if (!missing) {
       if (!detail::ReadBoundedFile(input.value, original)) return false;
     } else if (GetLastError() != ERROR_FILE_NOT_FOUND) return false;
-    input.Close();
     std::string updated;
     if (!UpdateStartupPreferenceText(original, restore, updated)) return false;
     // Never publish a file that this same helper would reject on the next
     // launch. Appending a missing preference can grow an otherwise valid input.
     if (updated.size() > kMaximumUserJsBytes) return false;
+    if (!missing && updated == original) return true;
+    input.Close();
     return config_persistence::MutateRawFileAtomically(destination,
         [&](const fs::path &staged, std::wstring &) {
           detail::FileHandle stage;
@@ -224,7 +225,10 @@ inline bool FindTabLayoutBlock(std::string_view text, TabLayoutBlock &block) {
   bool open = false;
   size_t bodyBegin = 0;
   std::string_view newline;
-  size_t at = 0;
+  // A text editor can add a UTF-8 BOM to an existing user.js. Keep those
+  // bytes outside the first logical line and outside the removable block.
+  const size_t contentStart = text.starts_with("\xef\xbb\xbf") ? 3 : 0;
+  size_t at = contentStart;
   while (at < text.size()) {
     if (text[at] == '"' || text[at] == '\'') {
       std::string ignored;
@@ -251,7 +255,7 @@ inline bool FindTabLayoutBlock(std::string_view text, TabLayoutBlock &block) {
     if (afterLine < text.size() && text[afterLine] == '\r') ++afterLine;
     if (afterLine < text.size() && text[afterLine] == '\n') ++afterLine;
     size_t lineBegin = at;
-    while (lineBegin > 0 && text[lineBegin - 1] != '\r' && text[lineBegin - 1] != '\n') --lineBegin;
+    while (lineBegin > contentStart && text[lineBegin - 1] != '\r' && text[lineBegin - 1] != '\n') --lineBegin;
     bool standalone = true;
     for (size_t p = lineBegin; p < at; ++p) {
       if (text[p] != ' ' && text[p] != '\t') standalone = false;

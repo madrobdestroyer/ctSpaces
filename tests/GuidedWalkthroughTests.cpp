@@ -5,10 +5,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace fs = std::filesystem;
 using guided_walkthrough::Catalog;
@@ -315,10 +317,164 @@ void TestStateAndRevisionSemantics() {
          "state fixture was not readable through Windows INI APIs");
 }
 
+void TestRevisionRound(unsigned round) {
+  constexpr auto maximum = (std::numeric_limits<unsigned>::max)();
+  struct Case {
+    const char *label;
+    std::string value;
+    unsigned expected;
+  };
+  const Case cases[] = {
+      {"quoted-negative-revision", "\" -1\"", 0},
+      {"truncated-revision-prefix", std::string(30, '0') + "4extra", 0},
+      {"maximum-future-revision", std::to_string(maximum), maximum},
+      {"overflowing-revision", std::to_string(1ULL + maximum), 0},
+      {"canonical-unread-revision", "0", 0},
+      {"legacy-leading-zero-revision", "000004", 4},
+      {"decimal-revision-with-suffix", "4read", 0},
+      {"hexadecimal-guide-revision", "0x10", 0},
+      {"empty-revision-keeps-neighboring-progress", "", 0},
+      {"plus-signed-guide-revision", "+4", 0},
+  };
+  const auto &test = cases[round - 1];
+  const auto &topics = Catalog();
+  size_t updates = 0;
+  while (updates < topics.size() && std::wstring_view(topics[updates].id) != L"updates")
+    ++updates;
+  Expect(updates < topics.size(), "fixture needs the Updates topic");
+  TemporaryDirectory temporary;
+  const auto config = temporary.path() / L"config.ini";
+  WriteText(config, "[guide]\r\nwelcome_handled=1\r\nread_welcome=1\r\nread_updates=" + test.value + "\r\n");
+  const auto state = guided_walkthrough::LoadState(config);
+  const auto revisions = guided_walkthrough::ReadTopicMutations(state, updates, false);
+  std::cout << "APP_GUIDE_ROUND round=" << round << " case=" << test.label
+            << " observed=" << state.readRevisions.at(updates) << '\n';
+  Expect(state.readRevisions[updates] == test.expected, "stored guide revision was parsed incorrectly");
+  const bool unread = test.expected < topics[updates].revision;
+  Expect(guided_walkthrough::IsUnread(state, updates) == unread && revisions.size() == (unread ? 1 : 0),
+         "the guide reads and updates precisely the expected topic");
+  Expect(state.welcomeHandled && !guided_walkthrough::IsUnread(state, 0),
+         "unrelated welcome state remains readable");
+  std::cout << "Guide revision case: 3 checks, 0 failures.\n";
+}
+
+void TestGuideTransition(unsigned round) {
+  constexpr const char *labels[] = {
+      "queue-welcome-keeps-existing-reading-progress", "handle-queued-welcome-keeps-unrelated-settings",
+      "read-one-announcement-without-answering-welcome", "already-read-topic-produces-no-update",
+      "absent-topic-leaves-guide-progress-intact", "handle-welcome-preserves-future-revision",
+      "read-unannounced-topic-keeps-announcement-queue", "locked-guide-transaction-retries-both-fields",
+      "first-guide-save-creates-canonical-config", "guide-update-keeps-legacy-theme-and-browser",
+  };
+  TemporaryDirectory temporary;
+  const auto config = temporary.path() / L"config.ini";
+  const auto find = [](std::wstring_view id) {
+    for (size_t index = 0; index < Catalog().size(); ++index)
+      if (id == Catalog()[index].id) return index;
+    throw std::runtime_error("Could not find the expected guide topic");
+  };
+  const auto updates = find(L"updates");
+  const auto welcome = find(L"welcome");
+  const auto readUpdated = [&] { return !guided_walkthrough::IsUnread(guided_walkthrough::LoadState(config), updates); };
+  const auto save = [&](const auto &mutations) {
+    Expect(config_persistence::ApplyIniMutationsAtomically(config, mutations), "Guide transaction must save");
+  };
+  const auto bytes = [&] {
+    std::ifstream input(config, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(input), {});
+  };
+  if (round != 9) {
+    std::string seed = "[guide]\r\nwelcome_pending=1\r\nwelcome_handled=0\r\nread_welcome=1\r\n";
+    if (round == 1) seed = "[guide]\r\nread_updates=4\r\n";
+    if (round == 4) seed += "read_updates=4\r\n";
+    if (round == 6) seed += "read_updates=25\r\n";
+    if (round == 7) seed = "[guide]\r\nwelcome_pending=1\r\n";
+    WriteText(config, seed + "[user]\r\ntheme=2\r\nbrowser=firefox\r\n");
+  }
+  const auto initial = guided_walkthrough::LoadState(config);
+  switch (round) {
+  case 1:
+    save(guided_walkthrough::WelcomePendingMutations());
+    Expect(guided_walkthrough::LoadState(config).welcomePending && readUpdated(), "Queueing welcome preserves saved topic progress");
+    break;
+  case 2: {
+    save(guided_walkthrough::WelcomeHandledMutations());
+    const auto state = guided_walkthrough::LoadState(config);
+    Expect(state.welcomeHandled && !state.welcomePending, "Handling welcome clears its queue record");
+    break;
+  }
+  case 3:
+    save(guided_walkthrough::ReadTopicMutations(initial, updates, false));
+    Expect(readUpdated() && guided_walkthrough::LoadState(config).welcomePending, "Reading Updates leaves the queued welcome alone");
+    break;
+  case 4:
+  case 5: {
+    const auto original = bytes();
+    const auto selection = round == 4 ? updates : Catalog().size();
+    Expect(guided_walkthrough::ReadTopicMutations(initial, selection, false).empty() && bytes() == original,
+           "A current or missing topic generates no configuration change");
+    break;
+  }
+  case 6: {
+    save(guided_walkthrough::ReadTopicMutations(initial, updates, true));
+    const auto state = guided_walkthrough::LoadState(config);
+    Expect(state.welcomeHandled && state.readRevisions.at(updates) == 25, "Handling welcome preserves a revision from a newer guide");
+    break;
+  }
+  case 7: {
+    const auto queue = guided_walkthrough::UnreadAnnouncementIndices(initial);
+    save(guided_walkthrough::ReadTopicMutations(initial, welcome, false));
+    const auto state = guided_walkthrough::LoadState(config);
+    Expect(!guided_walkthrough::IsUnread(state, welcome) && guided_walkthrough::UnreadAnnouncementIndices(state) == queue,
+           "Reading a non-announced topic keeps the announcement queue exact");
+    break;
+  }
+  case 8: {
+    const auto original = bytes();
+    const auto mutations = guided_walkthrough::ReadTopicMutations(initial, updates, true);
+    const HANDLE reader = CreateFileW(config.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Expect(reader != INVALID_HANDLE_VALUE, "Could not open the private guide fixture with a sharing lock");
+    const bool applied = config_persistence::ApplyIniMutationsAtomically(config, mutations);
+    CloseHandle(reader);
+    Expect(!applied && bytes() == original, "A blocked guide transaction keeps the welcome and reading state intact");
+    save(mutations);
+    Expect(guided_walkthrough::LoadState(config).welcomeHandled && readUpdated(), "Retry saves both intended guide changes");
+    break;
+  }
+  case 9:
+    Expect(!fs::exists(config), "Fresh guide has no configuration file");
+    save(guided_walkthrough::WelcomePendingMutations());
+    Expect(guided_walkthrough::LoadState(config).welcomePending, "First guide save persists the pending welcome");
+    break;
+  case 10:
+    save(guided_walkthrough::ReadTopicMutations(initial, updates, true));
+    Expect(readUpdated(), "Reading Updates and completing welcome saves the selected progress");
+    break;
+  }
+  Expect(round == 9 || (ReadIni(config, L"user", L"theme") == L"2" && ReadIni(config, L"user", L"browser") == L"firefox"),
+         "Guide actions preserve separate browser and theme settings");
+  std::cout << "APP_GUIDE_TRANSITION round=" << round << " case=" << labels[round - 1] << '\n';
+  std::cout << "Guide transition case: passed; file-only fixture.\n";
+}
+
 } // namespace
 
-int wmain() {
+int wmain(int argc, wchar_t **argv) {
   try {
+    if (argc == 3) {
+      const std::wstring_view mode(argv[1]);
+      const std::wstring_view value(argv[2]);
+      unsigned round = 0;
+      if (value == L"10") round = 10;
+      else if (value.size() == 1 && value.front() >= L'1' && value.front() <= L'9')
+        round = static_cast<unsigned>(value.front() - L'0');
+      Expect(round != 0, "Guide round argument must be from 1 through 10");
+      if (mode == L"--guide-round-w") TestRevisionRound(round);
+      else if (mode == L"--guide-transition-round") TestGuideTransition(round);
+      else throw std::runtime_error("Unknown guide round mode");
+      return 0;
+    }
+    Expect(argc == 1, "unknown guide test argument");
     TestCatalogContract();
     TestRevisionProgressContract();
     TestFreshFolderDetection();

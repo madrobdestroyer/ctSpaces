@@ -68,6 +68,19 @@ static BOOL WINAPI ChromeBitBlt(HDC target,int x,int y,int width,int height,HDC 
   if(chromeFailPaintPresent && target==chromePaintTarget) return FALSE;
   return ::BitBlt(target,x,y,width,height,source,sx,sy,operation);
 }
+// Faults are armed only for one icon in the offscreen pinned-client tests.
+static int chromeIconX = 0, chromeIconSize = 0;
+static unsigned chromeRefuseIconCalls = 0, chromeIconAttempts = 0;
+static BOOL WINAPI ChromeDrawIconEx(HDC dc, int x, int y, HICON icon, int w, int h,
+                                   UINT frame, HBRUSH brush, UINT flags) {
+  if (chromeIconSize && x == chromeIconX && w == chromeIconSize &&
+      ++chromeIconAttempts <= chromeRefuseIconCalls) {
+    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return FALSE;
+  }
+  return ::DrawIconEx(dc, x, y, icon, w, h, frame, brush, flags);
+}
+#define DrawIconEx ChromeDrawIconEx
 #define InvalidateRect ChromeInvalidateRect
 #define RedrawWindow ChromeRedrawWindow
 #define ValidateRect ChromeValidateRect
@@ -85,6 +98,7 @@ static BOOL WINAPI ChromeBitBlt(HDC target,int x,int y,int width,int height,HDC 
 #include "../ctSpaces.cpp"
 #endif
 #undef wWinMain
+#undef DrawIconEx
 #undef InvalidateRect
 #undef RedrawWindow
 #undef ValidateRect
@@ -107,6 +121,11 @@ static void ChromeCheck(bool condition,const char *message) {
 #include "MainRepaintTests.inl"
 #include "ClientSelectorPaintTests.inl"
 #include "MainPinnedHoverStress.inl"
+#ifndef CTSPACES_REDRAW_BASELINE
+#include "MainPinnedIconEdges.inl"
+#include "MainPinGeometryRounds.inl"
+#include "MainPinResizeCases.inl"
+#endif
 
 int wmain(int argc,wchar_t **argv) {
   try {
@@ -117,6 +136,31 @@ int wmain(int argc,wchar_t **argv) {
     g_hGui=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Chrome regression fixture",WS_OVERLAPPED|WS_CLIPCHILDREN,0,0,600,180,nullptr,nullptr,g_hInst,nullptr);
     ChromeCheck(g_hGui!=nullptr,"Create a disposable hidden parent for production button rendering");
     LoadBakedThemesFromHeader();
+#ifndef CTSPACES_REDRAW_BASELINE
+    const bool resizePins=argc>=2 && std::wstring_view(argv[1])==L"--pin-resize";
+    if (resizePins || (argc >= 2 && std::wstring_view(argv[1]) == L"--pin-geometry")) {
+      if (argc != 3) return 2;
+      const unsigned n=static_cast<unsigned>(_wtoi(argv[2]));
+      if (n>10 || std::to_wstring(n)!=argv[2]) return 2;
+      if(resizePins)CheckPinResize(n);else TestPinGeometry(n);
+      DestroyWindow(g_hGui); g_hGui=nullptr; Gdiplus::GdiplusShutdown(g_gdiplusToken);
+      ChromeCheck(!chromeRefusedDesktopPaintCalls,"Only private controls used");
+      observer.Audit();
+      std::cout<<"Pin geometry: "<<chromeChecks<<" checks, 0 failures.\n";
+      return 0;
+    }
+    if (argc >= 2 && std::wstring_view(argv[1]) == L"--pinned-icon-edge") {
+      if (argc != 3) return 2;
+      const unsigned index = static_cast<unsigned>(_wtoi(argv[2]));
+      if (!index || index > 10 || std::to_wstring(index) != argv[2]) return 2;
+      TestPinnedIconEdge(index);
+      DestroyWindow(g_hGui); g_hGui = nullptr; Gdiplus::GdiplusShutdown(g_gdiplusToken);
+      ChromeCheck(!chromeRefusedDesktopPaintCalls, "Icon rendering uses only owned windows");
+      observer.Audit();
+      std::cout << "Pinned icon edge: " << chromeChecks << " checks, 0 failures.\n";
+      return 0;
+    }
+#endif
     const fs::path captures=argc>1 ? fs::absolute(argv[1]) : fs::path{};
     if(!captures.empty()) fs::create_directories(captures);
     for(const wchar_t *themeName:{L"Dark - Gothic",L"Marine"}) {

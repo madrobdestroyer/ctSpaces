@@ -3,7 +3,10 @@
 
 #include <windows.h>
 
+#include <climits>
 #include <format>
+#include <iterator>
+#include <string_view>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -143,9 +146,14 @@ bool CaptureConfigSnapshot(const std::filesystem::path &path,
   if (!GetFileInformationByHandle(snapshot.file, &snapshot.identity) ||
       (snapshot.identity.dwFileAttributes &
        (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
-      !GetFileSizeEx(snapshot.file, &size) || size.QuadPart < 0 ||
-      size.QuadPart > static_cast<LONGLONG>(maximumBytes)) {
+      !GetFileSizeEx(snapshot.file, &size) || size.QuadPart < 0) {
     StoreFailure(errorDetails, L"The configuration snapshot is unavailable or unsafe", ERROR_INVALID_DATA);
+    return false;
+  }
+  if (size.QuadPart > static_cast<LONGLONG>(maximumBytes)) {
+    if (errorDetails)
+      *errorDetails = std::format(L"The configuration exceeds its supported size of {} bytes.",
+                                  maximumBytes);
     return false;
   }
   try {
@@ -363,12 +371,24 @@ bool PrepareUnicodeIniStage(const std::filesystem::path &path,
         return fail(L"The staged Unicode configuration has a partial code unit",
                     ERROR_INVALID_DATA);
       }
-      for (size_t index = 2; index < original.size(); index += 2) {
-        if (original[index] == 0x00 && original[index + 1] == 0x00) {
+      bool needsLowSurrogate = false;
+      size_t index = 2;
+      for (; index < original.size(); index += 2) {
+        const unsigned codeUnit = original[index] |
+            (static_cast<unsigned>(original[index + 1]) << 8);
+        if (codeUnit == 0) {
           return fail(L"The staged Unicode configuration contains an embedded "
                       L"null character",
                       ERROR_INVALID_DATA);
         }
+        const bool isLowSurrogate = codeUnit >= 0xDC00 && codeUnit <= 0xDFFF;
+        if (needsLowSurrogate != isLowSurrogate)
+          break;
+        needsLowSurrogate = codeUnit >= 0xD800 && codeUnit <= 0xDBFF;
+      }
+      if (index < original.size() || needsLowSurrogate) {
+        return fail(L"The staged Unicode configuration contains an unpaired surrogate",
+                    ERROR_NO_UNICODE_TRANSLATION);
       }
       if (!CloseHandle(file)) {
         StoreFailure(errorDetails,
@@ -565,6 +585,30 @@ void SetIniPublicationHookForTest(IniPublicationHook hook,void* user) {
 }
 void FailIniPublicationForTest(IniPublicationFailure failure) {publicationFailure=failure;}
 #endif
+
+bool ReadIniBoolean(const std::filesystem::path &configPath,
+                    const wchar_t *section, const wchar_t *key,
+                    bool fallback) {
+  if (configPath.empty() || !section || !*section || !key || !*key)
+    return fallback;
+  wchar_t value[32]{};
+  const DWORD length = GetPrivateProfileStringW(
+      section, key, L"", value, static_cast<DWORD>(std::size(value)),
+      configPath.c_str());
+  if (length == 0 || length == std::size(value) - 1)
+    return fallback;
+
+  std::wstring_view text(value, length);
+  const auto begin = text.find_first_not_of(L" \t");
+  if (begin == std::wstring_view::npos)
+    return fallback;
+  text = text.substr(begin, text.find_last_not_of(L" \t") - begin + 1);
+  // Never infer truth from a numeric prefix such as "1pending".
+  const auto firstNonZero = text.find_first_not_of(L'0');
+  if (firstNonZero == std::wstring_view::npos)
+    return false;
+  return text.substr(firstNonZero) == L"1" ? true : fallback;
+}
 
 ConfigFileState InspectConfigFile(const std::filesystem::path &configPath,
                                   unsigned long *windowsError) {
@@ -802,11 +846,12 @@ static bool MutateFileAtomically(const std::filesystem::path &configPath,
     return false;
   }
   ConfigSnapshot staged;
-  if(!CaptureConfigSnapshot(stagedPath,staged,errorDetails,maximumBytes) || staged.missing ||
+  const bool stagedRead = CaptureConfigSnapshot(stagedPath,staged,errorDetails,maximumBytes);
+  if(!stagedRead || staged.missing ||
      staged.identity.dwVolumeSerialNumber!=stageIdentity.dwVolumeSerialNumber ||
      staged.identity.nFileIndexHigh!=stageIdentity.nFileIndexHigh || staged.identity.nFileIndexLow!=stageIdentity.nFileIndexLow) {
     staged.Close();RemoveStageFile(stagedPath,&stageIdentity);
-    if(errorDetails)*errorDetails=L"The staged configuration object changed during this update. The original configuration was kept.";
+    if(stagedRead && errorDetails)*errorDetails=L"The staged configuration object changed during this update. The original configuration was kept.";
     return false;
   }
   if(expected.missing) {
@@ -990,12 +1035,41 @@ bool ApplyIniMutationsAtomically(
     return false;
   }
 
+  // Validate the entire batch before any Windows profile call. Those calls
+  // accept terminated strings and can report success for a truncated field.
+  const auto validField = [](const std::wstring &text) {
+    return text.empty() ||
+           (text.size() <= INT_MAX &&
+            text.find_first_of(L"\0\r\n", 0, 3) == std::wstring::npos &&
+            WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(),
+                                static_cast<int>(text.size()), nullptr, 0,
+                                nullptr, nullptr) > 0);
+  };
+  // The Windows profile writer trims the ends of names, and the reader
+  // treats comment, section and assignment markers as syntax. A successful
+  // write under a different name is not a successful transaction.
+  const auto validName = [](const std::wstring &name) {
+    return !name.empty() && name.front() > L' ' && name.back() > L' ';
+  };
+  const auto validKey = [&](const std::wstring &key) {
+    return validName(key) && key.front() != L';' && key.front() != L'[' &&
+           key.find(L'=') == std::wstring::npos;
+  };
   for (const auto &mutation : mutations) {
-    if (mutation.section.empty() ||
-        (!mutation.key && mutation.value) ||
-        (mutation.key && mutation.key->empty())) {
+    if (!validField(mutation.section) ||
+        (mutation.key && !validField(*mutation.key)) ||
+        (mutation.value && !validField(*mutation.value))) {
       if (errorDetails)
-        *errorDetails = L"An invalid INI mutation was supplied.";
+        *errorDetails = L"Each setting must be valid Unicode on a single line "
+                        L"without embedded null characters.";
+      return false;
+    }
+    if (!validName(mutation.section) || (!mutation.key && mutation.value) ||
+        (mutation.key && !validKey(*mutation.key))) {
+      if (errorDetails)
+        *errorDetails = L"An invalid INI mutation was supplied. "
+                        L"Check for empty or padded names, "
+                        L"a leading ; or [ in a key, or an = in a key.";
       return false;
     }
   }
@@ -1029,9 +1103,11 @@ DirectChildDirectoryState ProbeDirectChildDirectory(
     std::wstring &resolvedName, unsigned long *windowsError) {
   resolvedName.clear();
   StoreWindowsError(windowsError, ERROR_SUCCESS);
-  if (parentPath.empty() || childName.empty() || childName == L"." ||
-      childName == L".." || childName.find_first_of(L"\\/:*?\"<>|") !=
-                                   std::wstring::npos) {
+  // Win32 can resolve an invalid spelling (e.g. a trailing dot) to a
+  // different, existing directory. Never promote that alias to a client.
+  if (parentPath.empty() || childName.empty() || childName.back() == L'.' ||
+      childName.back() == L' ' || childName.find(L'\0') != std::wstring::npos ||
+      childName.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos) {
     return DirectChildDirectoryState::MissingOrInvalid;
   }
 
@@ -1072,7 +1148,9 @@ DirectChildDirectoryState ProbeDirectChildDirectory(
   FindClose(find);
   if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
       (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
-      !data.cFileName[0]) {
+      !data.cFileName[0] ||
+      CompareStringOrdinal(childName.c_str(), -1, data.cFileName, -1, TRUE) !=
+          CSTR_EQUAL) {
     return DirectChildDirectoryState::MissingOrInvalid;
   }
 

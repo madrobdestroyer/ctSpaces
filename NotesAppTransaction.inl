@@ -70,7 +70,7 @@ static std::shared_ptr<NotesAppTransactionRecovery> NotesCaptureAppTransactionRe
     const auto registered=[&](LONG cookie) {
       if(!before->hadRegistry) return false;
       const auto target=before->registry.urls.find(cookie);
-      return target!=before->registry.urls.end() && !target->second.empty() && ValidNotesUrl(target->second);
+      return target!=before->registry.urls.end() && !target->second.empty() && ReadableStoredNotesUrl(target->second);
     };
     if(!notes_undo::CaptureView(before->edit,before->view,registered) ||
         !notes_undo::CaptureDocument(before->edit,before->document)) return {};
@@ -124,7 +124,8 @@ static NotesAppTransactionResult NotesAppBlockTransaction(
 
 template<class Mutation>
 static NotesAppTransactionResult NotesApplyNativeTransaction(
-    HWND dialog,ClientNotesDialogState &state,const CHARRANGE &affected,Mutation mutate) {
+    HWND dialog,ClientNotesDialogState &state,const CHARRANGE &affected,Mutation mutate,
+    const std::function<bool()> &publish={}) {
   auto before=NotesCaptureAppTransactionRecovery(dialog,state);
   if(!before) return NotesAppTransactionResult::NotStarted;
   notes_undo::Diagnose("app.original",before->edit,true);
@@ -154,7 +155,8 @@ static NotesAppTransactionResult NotesApplyNativeTransaction(
   if(!NotesAppTransactionMatches(*before,state)) return NotesAppBlockTransaction(before,state);
   if(changed && ended==S_OK && NotesAppTransactionMatches(*before,state)) {
     if(!gate.Unfreeze()) return NotesAppBlockTransaction(before,state);
-    return NotesAppTransactionResult::Committed;
+    // A failed publication takes the same native rollback path as a failed edit.
+    if(!publish || publish()) return NotesAppTransactionResult::Committed;
   }
   const auto repairOriginal=[&] {
     if(!NotesAppTransactionMatches(*before,state)) return false;

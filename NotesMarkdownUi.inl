@@ -139,10 +139,14 @@ static bool NotesMarkdownSnapshot(HWND edit,const client_notes::NotePage &page,
       end=(std::min)(end,contentLast);
       while(linkIndex<page.linkRanges.size() && page.linkRanges[linkIndex].last<=static_cast<uint32_t>(at))++linkIndex;
       std::wstring url;
+      bool continuation=false;
       if(linkIndex<page.linkRanges.size()) {
         const auto &link=page.linkRanges[linkIndex];
         if(link.first<=static_cast<uint32_t>(at) && link.last>static_cast<uint32_t>(at)) {
           if(link.target>=page.links.size() || !ValidNotesUrl(page.links[link.target].second)){reason=L"A saved web link cannot be mapped safely.";return false;}
+          // Preserve the occurrence boundary even when both adjacent ranges
+          // use the same URL, or this one crosses a TOM font boundary.
+          continuation=link.first<static_cast<uint32_t>(at) && at>contentFirst;
           url=page.links[link.target].second;end=(std::min)(end,static_cast<LONG>(link.last));
         } else end=(std::min)(end,static_cast<LONG>(link.first));
       }
@@ -162,12 +166,13 @@ static bool NotesMarkdownSnapshot(HWND edit,const client_notes::NotePage &page,
         if(ValidNotesUrl(value))url=value;
         else {reason=L"A native hyperlink cannot be mapped to one complete web address; a text copy retains its visible content.";return false;}
       }
-      const bool merge=!block.spans.empty() && block.spans.back().style==style && block.spans.back().url==url;
+      const bool merge=(url.empty() || continuation) && !block.spans.empty() &&
+          block.spans.back().style==style && block.spans.back().url==url;
       const size_t retained=value.size()+(merge?0:url.size());
       if(retained>notes_markdown::kMaxRetainedUnits-retainedUnits) {reason=L"The repeated link and formatting data exceeds the safe rich Markdown preview budget. A literal text copy preserves the content and web addresses.";return false;}
       retainedUnits+=retained;
       if(merge)block.spans.back().text+=value;
-      else block.spans.push_back({std::move(value),std::move(url),style});
+      else block.spans.push_back({std::move(value),std::move(url),style,continuation});
       at=end;
     }
     document.blocks.push_back(std::move(block));document.trailingNewline=last==length && newline;first=last;

@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace installer_publication_boundary {
@@ -168,6 +169,83 @@ void RunSuccessfulCopy(bool existing) {
   std::cout << "PASS ordinary " << (existing ? "replacement" : "first install") << '\n';
   g_fixture.clear(); g_sDataDir.clear();
 }
+
+void RunInstallPathRound(unsigned round) {
+  constexpr const char *labels[] = {
+      "mixed-case-installed-filename", "unicode-install-directory", "spaced-install-directory",
+      "first-install-preserves-sibling-file", "directory-occupied-install-target",
+      "nested-install-target-refused", "decoy-update-source-refused",
+      "missing-private-install-directory", "locked-install-target-retries-exactly",
+      "read-only-installed-target-keeps-bytes",
+  };
+  const auto parent = fs::current_path() / L"build";
+  fs::create_directories(parent);
+  auto name = std::format(L"ip-x-{}-{}", GetCurrentProcessId(), GetTickCount64());
+  if (round == 2) name += L"-\u4E2D\u6587-\u00C5";
+  if (round == 3) name += L" with spaces";
+  const auto root = parent / name;
+  Check(fs::create_directory(root), "Create a fresh private install fixture");
+  g_fixture = root;
+  g_sDataDir = root;
+  const auto current = GetCurrentExecutablePath();
+  const auto sourceBefore = Read(current);
+  auto source = current;
+  Check(!sourceBefore.empty(), "Private installer harness input is readable");
+  auto installed = root / (round == 1 ? L"CTSPACES.EXE" : L"ctSpaces.exe");
+  const auto sibling = root / L"private-settings.txt";
+  Write(sibling, kForeign);
+
+  if (round == 5) {
+    Check(fs::create_directory(installed), "Seed a directory at the selected filename");
+    Write(installed / L"owned.txt", kOld);
+  } else if (round == 6) {
+    installed = root / L"nested" / L"ctSpaces.exe";
+    Check(fs::create_directory(installed.parent_path()), "Seed a nested destination");
+    Write(installed, kOld);
+  } else if (round == 8) {
+    g_sDataDir = root / L"missing";
+    installed = g_sDataDir / L"ctSpaces.exe";
+  } else if (round != 4) {
+    Write(installed, kOld);
+  }
+  if (round == 7) {
+    source = root / L"decoy.exe";
+    Write(source, kForeign);
+  }
+
+  if (round == 10)
+    Check(::SetFileAttributesW(installed.c_str(), FILE_ATTRIBUTE_READONLY) != FALSE,
+          "Set a read-only attribute on the private destination");
+  HANDLE reader = INVALID_HANDLE_VALUE;
+  if (round == 9) {
+    reader = ::CreateFileW(installed.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(reader != INVALID_HANDLE_VALUE, "Hold a private destination reader");
+  }
+  std::wstring details;
+  const bool copied = CopyFileWithRetry(source, installed, &details);
+  if (reader != INVALID_HANDLE_VALUE) CloseHandle(reader);
+  if (round <= 4) {
+    Check(copied && Read(installed) == sourceBefore, "Ordinary install publishes the exact source bytes");
+  } else {
+    Check(!copied && !details.empty(), "Refused install gives an explanation");
+    if (round == 5) Check(Equals(installed / L"owned.txt", kOld), "Directory and its contents survive");
+    else if (round == 8) Check(!fs::exists(g_sDataDir), "Missing path is never created by a refused copy");
+    else Check(Equals(installed, kOld), "Existing install bytes survive a refused copy");
+  }
+  if (round == 7) Check(Equals(source, kForeign), "Decoy source bytes remain exact");
+  if (round == 9)
+    Check(CopyFileWithRetry(current, installed, &details) && Read(installed) == sourceBefore,
+          "Explicit retry after the reader closes publishes exact bytes");
+  if (round == 10)
+    Check((GetFileAttributesW(installed.c_str()) & FILE_ATTRIBUTE_READONLY) != 0,
+          "Refusal preserves the target's read-only attribute");
+  Check(Equals(sibling, kForeign) && Read(current) == sourceBefore, "Adjacent settings and running input stay exact");
+  Check(g_forbidden == 0 && (g_stage.empty() || !fs::exists(g_stage)),
+        "No presentation or launch request and no unused install stage");
+  std::cout << "APP_INSTALL_PATH_ROUND round=" << round << " case=" << labels[round - 1] << '\n';
+  std::cout << "Installer path case: " << g_checks << " checks, 0 failures.\n";
+}
 } // namespace
 
 int CtSpacesInstallerTestMessageBox(HWND, LPCWSTR, LPCWSTR, UINT) {
@@ -272,6 +350,14 @@ BOOL WINAPI ShellExecuteExW(SHELLEXECUTEINFOW *) {
 
 int wmain(int argc, wchar_t **argv) {
   try {
+    if (argc == 3 && std::wstring_view(argv[1]) == L"--installer-path-round") {
+      const std::wstring_view value(argv[2]);
+      if (value == L"10") RunInstallPathRound(10);
+      else if (value.size() == 1 && value.front() >= L'1' && value.front() <= L'9')
+        RunInstallPathRound(static_cast<unsigned>(value.front() - L'0'));
+      else throw std::runtime_error("installer path round argument must be from 1 through 10");
+      return 0;
+    }
     const bool original = argc == 2 && wcscmp(argv[1], L"--before-proof") == 0;
     Check(original || argc == 1, "unknown argument refused");
     RunCase(Fault::CreateCollision, !original);

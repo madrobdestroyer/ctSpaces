@@ -48,7 +48,12 @@ inline unsigned long long ThreeMonthsBefore(unsigned long long now) {
     maximum = 29;
   date.wDay = (std::min)(date.wDay, maximum);
   FILETIME cutoff{};
-  return SystemTimeToFileTime(&date, &cutoff) ? ToTicks(cutoff) : 0;
+  // SYSTEMTIME has millisecond resolution. Preserve the remaining 100 ns
+  // FILETIME ticks when only the calendar date is changing.
+  constexpr unsigned long long ticksPerMillisecond = 10000;
+  return SystemTimeToFileTime(&date, &cutoff)
+             ? ToTicks(cutoff) + now % ticksPerMillisecond
+             : 0;
 }
 inline bool IsInactive(const Record &record, unsigned long long now) {
   return record.time != 0 && record.time <= now &&

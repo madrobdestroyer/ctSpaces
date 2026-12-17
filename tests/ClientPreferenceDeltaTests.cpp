@@ -268,10 +268,20 @@ static void PartialStageFailures() {
 #include "ClientPreferenceSnapshotTests.inl"
 #include "RenamePreferenceDeltaTests.inl"
 #include "ClientPreferenceQuotedTests.inl"
+#include "ClientPreferenceNameBoundaries.inl"
+#include "ClientPreferenceCycles.inl"
 int wmain(int argc,wchar_t **argv) {
   try {
     base=retained_fixture::CreateRoot(argc>1?fs::path(argv[1]):fs::current_path()/L"build/tests/ClientPreferenceDelta/fixtures",L"collections");
     Check(fs::is_directory(base)&&fs::is_empty(base),"Private native fixture root is freshly allocated and empty");
+    if (argc==4 && std::wstring_view(argv[2])==L"--preference-cycle") {
+      for(unsigned n=0;n<=10;++n)if(std::to_wstring(n)==argv[3]){PreferenceCycle(n);return 0;}
+      return 2;
+    }
+    if (argc==4 && std::wstring_view(argv[2])==L"--preference-name") {
+      PreferenceNameCases(static_cast<unsigned>(std::stoul(argv[3])));
+      return 0;
+    }
     RetryAndPreclick();ArchiveAddsAtomically();BoundsAndFailure();MalformedLists();CanonicalBytesAndFallback();PartialStageFailures();
     SnapshotMaintenanceCases();
     rename_preference_delta::Run();

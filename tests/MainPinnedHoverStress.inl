@@ -81,8 +81,10 @@ static void TestPinnedNativeHoverStress(const fs::path &captures) {
     g_rcSessionTabs={0,0,scale(600),scale(34)};g_rcPinnedArea=pinCount ? RECT{scale(14),scale(38),scale(586),scale(77)} : RECT{};
     g_rcUtilityBar={0,scale(194),scale(600),scale(234)};g_rcBrowserSelector={scale(14),scale(199),scale(168),scale(229)};
     BuildPinnedClientRects();g_iHotPinnedClient=-1;g_bHotPinnedOverflow=false;g_bHotBrowserSelector=false;
-    HFONT fixtureFont=CreateFontW(-scale(14),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,DEFAULT_QUALITY,DEFAULT_PITCH,L"Segoe UI");
-    ChromeCheck(fixtureFont!=nullptr,"Native pinned-hover stress uses a DPI-scaled normal application font");g_hFont=fixtureFont;g_hFontLabel=fixtureFont;
+    HFONT fixtureFont=CreateUiFont(dpi);
+    HFONT labelFont=CreateUiLabelFont(dpi);
+    ChromeCheck(fixtureFont && labelFont,"Native pinned-hover stress uses both real launcher fonts at the target DPI");
+    g_hFont=fixtureFont;g_hFontLabel=labelFont;
     ChromeStressClearIcons();
     ChromeDib accumulated(g_hGui);accumulated.Clear(0x1493e2);
     const auto coldStart=std::chrono::steady_clock::now();
@@ -115,11 +117,24 @@ static void TestPinnedNativeHoverStress(const fs::path &captures) {
         for(const auto &change:chromeInvalidations) if(change.window==g_hGui) {HRGN part=CreateRectRgnIndirect(&change.bounds);CombineRgn(dirty,dirty,part,RGN_OR);DeleteObject(part);}
         GetUpdateRgn(g_hGui,actual,FALSE);DeleteObject(actual);DeleteObject(requested);
         SendMessageW(g_hGui,WM_PAINT,0,0);
-        if(GetUpdateRect(g_hGui,nullptr,FALSE)) warmPixelsExact=false;
+        if (GetUpdateRect(g_hGui,nullptr,FALSE)) {
+          std::cout << "NATIVE HOVER WARMUP: pending update at cycle=" << warm << "; target=" << at << std::endl;
+          warmPixelsExact = false;
+        }
         const int saved=SaveDC(accumulated.dc);SelectClipRgn(accumulated.dc,dirty);
         SendMessageW(g_hGui,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(accumulated.dc),PRF_CLIENT);RestoreDC(accumulated.dc,saved);DeleteObject(dirty);
         ChromeDib complete(g_hGui);SendMessageW(g_hGui,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(complete.dc),PRF_CLIENT);
-        if(accumulated.Snapshot()!=complete.Snapshot()) warmPixelsExact=false;
+        const auto actualPixels = accumulated.Snapshot(), fullPixels = complete.Snapshot();
+        if (actualPixels != fullPixels) {
+          if (warmPixelsExact && actualPixels.size() == fullPixels.size()) {
+            const auto first = std::mismatch(actualPixels.begin(), actualPixels.end(), fullPixels.begin()).first;
+            const auto pos = first - actualPixels.begin();
+            std::cout << "NATIVE HOVER WARMUP: cycle=" << warm << "; target=" << at
+                      << "; firstdiff_xy=" << pos % accumulated.width << "," << pos / accumulated.width
+                      << "; actual/full_rgb=" << *first << "/" << fullPixels[pos] << std::endl;
+          }
+          warmPixelsExact = false;
+        }
       }
     }
     chromeRecordInvalidations=false;GdiFlush();
@@ -290,7 +305,7 @@ static void TestPinnedNativeHoverStress(const fs::path &captures) {
     expect(paintSettles && chromeStressMaxPaintDepth==1,"Native WM_PAINT consumes every hover update without reentrant painting or a repaint feedback loop");
     expect(nativeCounts,"All stressed hover and paint requests travel through the registered native window procedure");
     expect(resourcesStable,"Repeated native hover and leave do not grow steady GDI, USER, or process handle resources");
-    g_hFont=previousFont;g_hFontLabel=previousLabelFont;DeleteObject(fixtureFont);
+    g_hFont=previousFont;g_hFontLabel=previousLabelFont;DeleteObject(labelFont);DeleteObject(fixtureFont);
   }
   ChromeStressClearIcons();chromeRecordInvalidations=false;
   DestroyWindow(g_hGui);g_hGui=previousMain;UnregisterClassW(className,g_hInst);

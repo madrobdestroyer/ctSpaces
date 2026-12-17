@@ -203,6 +203,30 @@ static void OwnedPreparedRollbackControls(){
   Check(Read(executable)=="PRIVATE SENTINEL: NOT EXECUTABLE"&&Read(archive)==archiveBefore,"Known-owned rollback preserves private executable sentinel and exact starter archive bytes");
  }
 }
+static void LongProfileCleanupCase() {
+  Seed(L"Temp");
+  const auto identity = transient_profile::Identity::Create(target);
+  if (!identity)
+    throw std::runtime_error("Cannot reserve the owned long-descendant fixture");
+  const auto directory = target / std::wstring(100, L'a') / std::wstring(100, L'b');
+  const auto member = directory / L"profile-data.txt";
+  const auto nativeMember = CtRestoreIo::Path(member);
+  Put(nativeMember, "OWNED LONG PROFILE CONTENT");
+  const bool prepared = directory.native().size() >= MAX_PATH &&
+                        Read(nativeMember) == "OWNED LONG PROFILE CONTENT";
+  Check(prepared, "A real owned profile contains a directory and file beyond MAX_PATH");
+  std::wstring details;
+  const bool result = RemoveTransientProfileIfIdleAndVerify(target, details, identity);
+  const bool removed = result && !fs::exists(target);
+  std::cout << "TRANSIENT_LONG_CLEANUP prepared=" << prepared
+            << " removed=" << removed << '\n';
+  if (!removed)
+    std::wcout << L"Long-descendant cleanup detail: " << details << L'\n';
+  Check(removed, "Identity-checked cleanup removes deeply nested owned profile content");
+  Check(Read(foreignRoot / L"notes.txt") == "OTHER CLIENT NOTES" &&
+            Read(foreignRoot / L"Cookies") == "OTHER CLIENT COOKIES",
+        "Long-descendant cleanup preserves other client files");
+}
 static void ReservationOwnershipCase(){
  Seed(L"Temp");g_sFirefoxPath=g_sDataDir/L"firefox.exe";Put(g_sFirefoxPath,"PRIVATE SENTINEL: NOT EXECUTABLE");
  swapAfterDirectoryCreation=true;
@@ -272,9 +296,10 @@ int wmain(int argc,wchar_t**argv){
   const bool rollbackOnly=argc==2&&wcscmp(argv[1],L"--rollback-substitution-only")==0;
   const bool ownershipOnly=argc==2&&wcscmp(argv[1],L"--launch-ownership-only")==0;
   const bool reservationOnly=argc==2&&wcscmp(argv[1],L"--reservation-only")==0;
-  if(reservationOnly)ReservationOwnershipCase();else if(creationOnly)CreationCases();else if(rollbackOnly)LaunchRollbackSubstitutionCase();else if(ownershipOnly){LaunchRollbackSubstitutionCase();OwnedPreparedRollbackControls();}else{CleanupCases();CreationCases();LaunchRollbackSubstitutionCase();OwnedPreparedRollbackControls();ExitCases();ReservationOwnershipCase();ReservedStarterControls();}
+  const bool longOnly=argc==2&&wcscmp(argv[1],L"--long-profile-cleanup-only")==0;
+  if(longOnly)LongProfileCleanupCase();else if(reservationOnly)ReservationOwnershipCase();else if(creationOnly)CreationCases();else if(rollbackOnly)LaunchRollbackSubstitutionCase();else if(ownershipOnly){LaunchRollbackSubstitutionCase();OwnedPreparedRollbackControls();}else{CleanupCases();CreationCases();LaunchRollbackSubstitutionCase();OwnedPreparedRollbackControls();LongProfileCleanupCase();ExitCases();ReservationOwnershipCase();ReservedStarterControls();}
   Check(presentation==0,"Transient fixture requests no foreground, focus, window display or positioning");
-  const unsigned expectedBlocked=creationOnly?0u:(rollbackOnly||reservationOnly)?1u:ownershipOnly?4u:5u;
+  const unsigned expectedBlocked=(creationOnly||longOnly)?0u:(rollbackOnly||reservationOnly)?1u:ownershipOnly?4u:5u;
   Check(launchRequests==blockedCreateRequests&&blockedCreateRequests==expectedBlocked,"Only expected process-creation failure requests reach the unconditionally blocked boundary; no Shell request");
   std::cout<<"Transient lifecycle: "<<checks<<" checks, "<<caseNumber<<" private cases, "<<failures<<" failures; blocked_create_requests="<<blockedCreateRequests<<"; HWNDs=0; no actual app/browser launches or clipboard access.\n";
   return failures?1:0;

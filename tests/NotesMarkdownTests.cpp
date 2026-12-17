@@ -65,6 +65,7 @@ static void ImportAndExport(const fs::path &artifacts) {
   DestroyWindow(owner);NotesBackgroundAudit("Markdown import preview, separate-note identity and explicit text export");
 }
 #include "NotesMarkdownRichTests.inl"
+#include "NotesMarkdownOccurrenceTests.inl"
 #include "NotesMarkdownLevelsTests.inl"
 #include "NotesMarkdownBudgetTests.inl"
 #include "NotesMarkdownFilledTablesTests.inl"
@@ -133,7 +134,7 @@ int wmain(int argc,wchar_t **argv) {
     g_sDataDir=fs::current_path()/L"build"/(L"markdown-private-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));fs::create_directories(g_sDataDir);g_sConfigPath=g_sDataDir/L"ctSpaces.ini";
     const fs::path artifacts=argv[2];fs::create_directories(artifacts);
     g_hGui=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Private Markdown parent",WS_OVERLAPPED,0,0,100,100,nullptr,nullptr,g_hInst,nullptr);
-    markdown_test::Core();markdown_test::ImportAndExport(artifacts);markdown_test::RichSnapshotAndContexts(artifacts);markdown_test::ImportedHeadingAndListDisclosure(artifacts);markdown_test::NativeMetadataBudget(artifacts);markdown_test::Tables();markdown_test::FilledTableNavigation();
+    markdown_test::Core();markdown_test::ImportAndExport(artifacts);markdown_test::RichSnapshotAndContexts(artifacts);markdown_test::ImportedHeadingAndListDisclosure(artifacts);markdown_test::NativeMetadataBudget(artifacts);markdown_test::Tables();markdown_test::FilledTableNavigation();markdown_test::NativeLinkOccurrences(artifacts);
     DestroyWindow(g_hGui);g_hGui=nullptr;NotesBackgroundAudit("final Markdown cleanup");NotesBackgroundBanner();UnhookWindowsHookEx(hook);
     std::cout<<"Markdown interchange: "<<checks<<" checks; "<<markdown_test::groups<<" private groups; 0 failures.\n";return 0;
   }catch(const std::exception &error){std::cerr<<"FAIL: "<<error.what()<<std::endl;NotesBackgroundBanner();return 1;}

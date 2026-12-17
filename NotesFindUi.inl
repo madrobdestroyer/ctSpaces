@@ -169,7 +169,7 @@ static notes_undo::Recovery NotesFindUndoRecovery(HWND edit,ClientNotesDialogSta
  recovery.isRegisteredCookie=[&state,id,hadRegistry,saved,matches](LONG cookie){
   if(!hadRegistry || cookie<=0 || !matches())return false;
   const auto original=saved->urls.find(cookie);const auto current=state.editorLinks.find(id);
-  if(original==saved->urls.end() || original->second.empty() || !ValidNotesUrl(original->second) || current==state.editorLinks.end())return false;
+  if(original==saved->urls.end() || original->second.empty() || !ReadableStoredNotesUrl(original->second) || current==state.editorLinks.end())return false;
   const auto bound=current->second.urls.find(cookie);
   return bound!=current->second.urls.end() && bound->second==original->second;
  };

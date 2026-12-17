@@ -25,7 +25,7 @@ $url=Extract-ProductionFunction 'static bool IsValidWebUrl(const std::wstring &u
 $clipboard=Extract-ProductionFunction 'static std::optional<std::wstring> GetClipboardWebUrl() {' 'static bool OpenWebUrlForClient('
 $generated=Join-Path $artifacts 'ClipboardUrlBoundary.generated.inl'
 [IO.File]::WriteAllText($generated,$url+"`r`n`r`n"+$clipboard+"`r`n",[Text.UTF8Encoding]::new($false))
-[pscustomobject]@{Source=$sourcePath;SourceSha256=(Get-FileHash -LiteralPath $sourcePath).Hash;Generated=$generated;GeneratedSha256=(Get-FileHash -LiteralPath $generated).Hash;Boundary='Only synthetic clipboard APIs; actual WinHttpCrackUrl parser, no network session.'}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $artifacts 'production-extraction.json')
+[pscustomobject]@{Source=$sourcePath;SourceSha256=(Get-FileHash -LiteralPath $sourcePath).Hash;WebAddressSha256=(Get-FileHash -LiteralPath (Join-Path $root 'WebAddress.h')).Hash;Generated=$generated;GeneratedSha256=(Get-FileHash -LiteralPath $generated).Hash;Boundary='Only synthetic clipboard APIs; shared WebAddress.h and WinHttpCrackUrl, no network session.'}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $artifacts 'production-extraction.json')
 $outputDirectory=Join-Path $artifacts "$Platform\$Configuration"
 $intermediateDirectory=Join-Path $artifacts "obj\$Platform\$Configuration"
 $msbuild='C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\MSBuild\Current\Bin\MSBuild.exe'

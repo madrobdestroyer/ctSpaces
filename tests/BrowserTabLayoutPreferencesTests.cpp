@@ -232,6 +232,84 @@ static void FileCases(const fs::path &root) {
     } else Check(Read(path) == original, "Both partial native-publication failure classes restore exact original preferences");
   }
 }
+static const char *TabLayoutRound(const fs::path &root, unsigned round) {
+  using Browser = TabLayoutBrowser;
+  struct Case {
+    const char *name;
+    Browser browser;
+    bool vertical;
+    const char *before;
+    const char *after;
+  };
+  const Case cases[] = {
+      {"edge-multiline-leaf-keeps-trivia", Browser::Edge, true,
+       "{\r\n \"edge\":{\r\n  \"vertical_tabs\":{\r\n   \"opened\" : false ,\"other\":[2,1]}}\r\n}",
+       "{\r\n \"edge\":{\r\n  \"vertical_tabs\":{\r\n   \"opened\" : true ,\"other\":[2,1]}}\r\n}"},
+      {"chrome-keeps-other-browser-layouts", Browser::Chrome, false,
+       "{\"vertical_tabs\":{\"enabled\":true},\"edge\":{\"vertical_tabs\":{\"opened\":true}},\"brave\":{\"tabs\":{\"vertical_tabs_enabled\":true}}}",
+       "{\"vertical_tabs\":{\"enabled\":false},\"edge\":{\"vertical_tabs\":{\"opened\":true}},\"brave\":{\"tabs\":{\"vertical_tabs_enabled\":true}}}"},
+      {"brave-inserts-flag-before-existing-member", Browser::Brave, true,
+       "{\"brave\":{\"tabs\":{ \"vertical_tabs_expanded_width\":280},\"keep\":false}}",
+       "{\"brave\":{\"tabs\":{\"vertical_tabs_enabled\":true, \"vertical_tabs_expanded_width\":280},\"keep\":false}}"},
+      {"shared-read-matching-edge-value", Browser::Edge, true,
+       "{\"edge\":{\"vertical_tabs\":{\"opened\":true}}}",
+       "{\"edge\":{\"vertical_tabs\":{\"opened\":true}}}"},
+      {"chrome-keeps-unicode-sibling-bytes", Browser::Chrome, true,
+       "\xef\xbb\xbf{\"vertical_tabs\":{\"enabled\":false},\"opaque\":\"\xe6\x97\xa5\xe6\x9c\xac\\ud83d\\ude80\"}\n",
+       "\xef\xbb\xbf{\"vertical_tabs\":{\"enabled\":true},\"opaque\":\"\xe6\x97\xa5\xe6\x9c\xac\\ud83d\\ude80\"}\n"},
+      {"brave-allows-explicit-horizontal-with-bom", Browser::Brave, false,
+       "\xef\xbb\xbf{ \r\n}\r\n",
+       "\xef\xbb\xbf{\"brave\":{\"tabs\":{\"vertical_tabs_enabled\":false}} \r\n}\r\n"},
+      {"edge-retains-escaped-native-case-spelling", Browser::Edge, false,
+       "{\"edg\\u0065\":{\"vertical_tabs\":{\"opened\":true}},\"Edge\":{\"vertical_tabs\":{\"opened\":true}}}",
+       "{\"edg\\u0065\":{\"vertical_tabs\":{\"opened\":false}},\"Edge\":{\"vertical_tabs\":{\"opened\":true}}}"},
+      {"chrome-keeps-unrelated-list-and-number-spelling", Browser::Chrome, true,
+       "{\"keep\":[3,2,1,1e+02,-0.0],\"vertical_tabs\":{\"enabled\":false},\"other\":null}",
+       "{\"keep\":[3,2,1,1e+02,-0.0],\"vertical_tabs\":{\"enabled\":true},\"other\":null}"},
+      {"brave-readonly-refusal-then-writable-retry", Browser::Brave, true,
+       "{\"brave\":{\"tabs\":{\"vertical_tabs_enabled\":false}}}",
+       "{\"brave\":{\"tabs\":{\"vertical_tabs_enabled\":true}}}"},
+      {"edge-keeps-neighboring-local-state-file", Browser::Edge, true,
+       "{\"edge\":{\"vertical_tabs\":{\"opened\":false}},\"window\":{\"left\":41}}",
+       "{\"edge\":{\"vertical_tabs\":{\"opened\":true}},\"window\":{\"left\":41}}"},
+  };
+  if (round < 1 || round > std::size(cases))
+    throw std::runtime_error("Unknown browser tab-layout round");
+  const auto &test = cases[round - 1];
+  const auto path = root / L"Preferences";
+  const auto sibling = root / L"Local State";
+  constexpr char siblingBytes[] = "{\"new-window\":\"PRIVATE NEIGHBOR\"}\r\n";
+  Check(Write(path, test.before) && Write(sibling, siblingBytes), "Seed only owned browser settings");
+  if (round == 4) {
+    const HANDLE reader = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                     nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (reader == INVALID_HANDLE_VALUE)
+      throw std::runtime_error("Private read lease could not be opened");
+    const auto result = UpdateTabLayoutPreferencesFile(path, test.browser, test.vertical);
+    CloseHandle(reader);
+    Check(result == FileUpdateResult::unchanged, "Matching tab layout works without modifying the file");
+  }
+  if (round == 9) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES ||
+        !SetFileAttributesW(path.c_str(), attributes | FILE_ATTRIBUTE_READONLY))
+      throw std::runtime_error("Private read-only fixture could not be set");
+    const auto refused = UpdateTabLayoutPreferencesFile(path, test.browser, test.vertical);
+    const bool returned = SetFileAttributesW(path.c_str(), attributes) != FALSE;
+    Check(returned && refused == FileUpdateResult::io_error && Read(path) == test.before,
+          "Read-only preferences keep their exact bytes and can be retried");
+  }
+  const auto expected = std::string_view(test.before) == test.after ?
+      FileUpdateResult::unchanged : FileUpdateResult::updated;
+  Check(UpdateTabLayoutPreferencesFile(path, test.browser, test.vertical) == expected &&
+        Read(path) == test.after, "Native preference publication changes exactly the expected bytes");
+  Check(UpdateTabLayoutPreferencesFile(path, test.browser, test.vertical) == FileUpdateResult::unchanged &&
+        Read(path) == test.after, "Repeating the selection is byte-exact");
+  Check(Read(sibling) == siblingBytes && std::distance(fs::directory_iterator(root),
+        fs::directory_iterator{}) == 2, "Neighboring settings are untouched and staging is clean");
+  return test.name;
+}
+
 static void CALLBACK Observe(HWINEVENTHOOK, DWORD event, HWND window, LONG object, LONG, DWORD, DWORD) {
   DWORD pid = 0; if (!window || !GetWindowThreadProcessId(window, &pid) || pid != GetCurrentProcessId()) return;
   if (event == EVENT_OBJECT_SHOW && object == OBJID_WINDOW) ++shows;
@@ -241,13 +319,24 @@ static void CALLBACK Observe(HWINEVENTHOOK, DWORD event, HWND window, LONG objec
 int wmain(int argc, wchar_t **argv) {
   std::vector<HWINEVENTHOOK> hooks;
   try {
-    if (argc != 2) return 2; std::cout << std::unitbuf;
+    const bool roundMode = argc == 4 && std::wstring_view(argv[1]) == L"--tab-layout-round-z";
+    if (argc != 2 && !roundMode) return 2; std::cout << std::unitbuf;
     for (DWORD event : {EVENT_OBJECT_SHOW, EVENT_OBJECT_FOCUS, EVENT_SYSTEM_FOREGROUND}) {
       auto hook = SetWinEventHook(event, event, nullptr, Observe, GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT);
       if (!hook) throw std::runtime_error("Owned native event observer unavailable"); hooks.push_back(hook);
     }
-    const auto root = retained_fixture::CreateRoot(fs::absolute(fs::path(argv[1])), L"tab-layout");
-    PureCases(); TargetAndSyntaxCases(); BoundCases(root); FileCases(root);
+    const auto root = retained_fixture::CreateRoot(fs::absolute(fs::path(argv[roundMode ? 3 : 1])), L"tab-layout");
+    if (roundMode) {
+      const std::wstring_view index(argv[2]);
+      if (!(index == L"10" || (index.size() == 1 && index[0] >= L'1' && index[0] <= L'9')))
+        throw std::runtime_error("Invalid browser tab-layout round");
+      const unsigned round = index == L"10" ? 10u : static_cast<unsigned>(index[0] - L'0');
+      const char *label = TabLayoutRound(root, round);
+      scenarios = 1;
+      std::cout << "APP_TAB_LAYOUT_ROUND_Z round=" << round << " case=" << label << '\n';
+    } else {
+      PureCases(); TargetAndSyntaxCases(); BoundCases(root); FileCases(root);
+    }
     MSG message{}; while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
     unsigned windows = 0; EnumWindows([](HWND window, LPARAM count) -> BOOL {
       DWORD pid = 0; GetWindowThreadProcessId(window, &pid); if (pid == GetCurrentProcessId()) ++*reinterpret_cast<unsigned *>(count); return TRUE;

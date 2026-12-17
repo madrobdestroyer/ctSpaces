@@ -471,8 +471,9 @@ bool RestorePathMissing(const fs::path &path) {
 }
 Result OpenRestoreDirectory(const fs::path &path, RestoreHandle &handle,
                              BY_HANDLE_FILE_INFORMATION &information, bool rename = false,
-                             bool shareDelete = false, bool shareWrite = true) {
-  handle.reset(CreateFileW(path.c_str(), GENERIC_READ | (rename ? DELETE : 0),
+                             bool shareDelete = false, bool shareWrite = true,
+                             DWORD extraAccess = 0) {
+  handle.reset(CreateFileW(path.c_str(), GENERIC_READ | (rename ? DELETE : 0) | extraAccess,
       FILE_SHARE_READ | (shareWrite ? FILE_SHARE_WRITE : 0) | (shareDelete ? FILE_SHARE_DELETE : 0), nullptr, OPEN_EXISTING,
       FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
   if (!handle) return Failure(HRESULT_FROM_WIN32(GetLastError()), L"A restore directory could not be bound safely.");
@@ -530,7 +531,15 @@ Result PinBackupOutputAncestors(const fs::path& parent,
   fs::path current=parent;
   for(;;) {
     auto handle=std::make_unique<RestoreHandle>();BY_HANDLE_FILE_INFORMATION info{};
-    const Result opened=OpenRestoreDirectory(current,*handle,info,false,false,false);
+    // The selected output directory must allow creating the manifest and
+    // staging archive. Its ancestors only need read access for their leases.
+    const DWORD requiredAccess = current == parent ? FILE_ADD_FILE : 0;
+    const Result opened =
+        OpenRestoreDirectory(current, *handle, info, false, false, false,
+                             requiredAccess);
+    if (requiredAccess && opened.code == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED))
+      return Failure(opened.code, L"The backup folder does not allow creating files: " +
+                                      current.wstring() + L". Choose a writable folder.");
     if(!opened.ok())return BackupDestinationBindingFailure(opened.code, current);
     bindings.push_back(std::move(handle));
     const auto next=current.parent_path();if(next.empty() || next==current)break;current=next;
@@ -540,8 +549,14 @@ Result PinBackupOutputAncestors(const fs::path& parent,
 
 Result CheckBackupDestinationFile(const fs::path &destination) {
   const DWORD attributes = GetFileAttributesW(destination.c_str());
-  if (attributes == INVALID_FILE_ATTRIBUTES)
-    return {};
+  if (attributes == INVALID_FILE_ATTRIBUTES) {
+    const DWORD error = GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND)
+      return {};
+    return Failure(HRESULT_FROM_WIN32(error),
+                   L"The selected backup filename could not be inspected. "
+                   L"Check its permissions or choose another filename.");
+  }
   if (attributes & FILE_ATTRIBUTE_DIRECTORY)
     return Failure(HRESULT_FROM_WIN32(ERROR_DIRECTORY),
                    L"The selected backup filename is already used by a folder. Choose another filename.");
@@ -555,10 +570,17 @@ Result CheckBackupDestinationFile(const fs::path &destination) {
   const RestoreHandle replacementAccess(CreateFileW(
       destination.c_str(), DELETE, 0, nullptr, OPEN_EXISTING,
       FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-  if (!replacementAccess && GetLastError() == ERROR_SHARING_VIOLATION)
-    return Failure(HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION),
+  if (replacementAccess)
+    return {};
+  const DWORD error = GetLastError();
+  if (error == ERROR_FILE_NOT_FOUND)
+    return {};
+  if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION)
+    return Failure(HRESULT_FROM_WIN32(error),
                    L"The selected backup is open. Close programs using it or choose another file.");
-  return {};
+  return Failure(HRESULT_FROM_WIN32(error),
+                 L"The selected backup could not be opened for replacement. "
+                 L"Check its permissions or choose another file.");
 }
 
 #ifdef CTSPACES_BACKUP_TEST_HOOKS
@@ -580,8 +602,15 @@ Result PublishBoundBackupFile(HANDLE file,const fs::path& destination) {
 #ifdef CTSPACES_BACKUP_TEST_HOOKS
   if(failBackupPublication){failBackupPublication=false;return Failure(HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION),L"Focused bound backup publication failure.");}
 #endif
-  if(!SetFileInformationByHandle(file,FileRenameInfo,rename,static_cast<DWORD>(data.size())))
-    return Failure(HRESULT_FROM_WIN32(GetLastError()),L"The verified backup could not replace the selected destination file.");
+  if(!SetFileInformationByHandle(file,FileRenameInfo,rename,static_cast<DWORD>(data.size()))) {
+    const HRESULT code = HRESULT_FROM_WIN32(GetLastError());
+    // A reader or a read-only flag can appear during compression. Windows
+    // can report the same access error for both, so diagnose the destination
+    // again without retrying publication or losing the original error code.
+    const Result now = CheckBackupDestinationFile(destination);
+    if (!now.ok()) return Failure(code, now.details);
+    return Failure(code,L"The verified backup could not replace the selected destination file.");
+  }
   return {};
 }
 
@@ -1257,6 +1286,13 @@ Result CreateValidated7zBackup(const fs::path &sitesDir,
 #ifdef CTSPACES_BACKUP_TEST_HOOKS
     if(archiveCleanup.enabled && backupPublicationHook)backupPublicationHook(manifestCleanup.path,archiveCleanup.path,BackupPublicationBoundary::ArchiveCreated,backupPublicationUser);
 #endif
+    if (hr == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION) ||
+        hr == HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION))
+      return finish(Failure(hr, L"A selected source file or temporary backup file is in use. "
+                                L"Close the program using it and try again."));
+    if (hr == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED))
+      return finish(Failure(hr, L"Windows denied access during backup. Check that you have "
+                                L"permission to read the selected client files and write to the backup folder, then try again."));
     if (FAILED(hr))
       return finish(Failure(hr, L"7-Zip could not create a complete backup."));
     const Result boundArchive=archiveCleanup.Bind(true);
@@ -1355,6 +1391,8 @@ Result StageValidated7zRestore(const fs::path &archivePath,
     if (hr == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION) ||
         hr == HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION))
       return Failure(hr, L"The selected backup file is in use. Close any program using it and try again.");
+    if (hr == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED))
+      return Failure(hr, L"The selected backup file could not be read. Check that your Windows account has permission to read it, or choose a readable copy.");
     if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
         hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
       return Failure(hr, L"The selected backup file is no longer available. If it was moved, select it at its new location.");
@@ -1394,6 +1432,60 @@ Result StageValidated7zRestore(const fs::path &archivePath,
     return {};
   } catch (const std::exception &error) {
     stagedRestore={};
+    return Failure(E_FAIL, Widen(error.what()));
+  }
+}
+
+Result ValidateStagedRestoreDestination(const StagedRestore &stagedRestore,
+                                        const fs::path &currentSitesDir) {
+  try {
+    if (!stagedRestore.validation ||
+        stagedRestore.stagingRoot != stagedRestore.validation->root ||
+        stagedRestore.payloadDir != stagedRestore.validation->payload ||
+        stagedRestore.profileCount != stagedRestore.validation->profiles)
+      return Failure(E_INVALIDARG, L"The restore stage does not have a matching verified inventory.");
+    fs::path live;
+    if (!TryNormalizeAbsolute(currentSitesDir, live))
+      return Failure(E_INVALIDARG, L"The restore destination path could not be determined.");
+    // Check ordinary destination names directly. The longer temporary source
+    // path must not make an otherwise supported final destination fail.
+    for (const auto &entry : stagedRestore.validation->entries) {
+      auto component = entry.relative.begin();
+      if (component == entry.relative.end() ||
+          !ComponentEquals(*component, L"Sites"))
+        continue;
+      if (++component == entry.relative.end())
+        continue;
+      const std::wstring clientName = component->wstring();
+      const bool directory =
+          (entry.information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+      if (ComponentEquals(entry.relative.parent_path(), L"Sites")) {
+        if (!directory || !Detail::IsValidClientDirectoryName(clientName))
+          return Failure(E_INVALIDARG,
+                         L"The staged restore contains an invalid client directory.");
+        if (!Detail::IsNewClientTargetPathWithinLegacyBudget(live, clientName))
+          return Failure(
+              HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE),
+              L"The client '" + clientName +
+                  L"' is too long for this ctSpaces data-folder location. "
+                  L"Current profile data was left unchanged.");
+      }
+      fs::path destination = live;
+      for (; component != entry.relative.end(); ++component)
+        destination /= *component;
+      const size_t maximum = directory
+          ? Detail::kLegacyMaximumDirectoryPathCharacters
+          : Detail::kLegacyMaximumFilePathCharacters;
+      if (destination.native().size() > maximum)
+        return Failure(
+            HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE),
+            L"The client '" + clientName +
+                L"' contains data that would exceed the safe Windows path "
+                L"budget at this ctSpaces data-folder location: " +
+                destination.wstring());
+    }
+    return {};
+  } catch (const std::exception &error) {
     return Failure(E_FAIL, Widen(error.what()));
   }
 }
@@ -1497,59 +1589,21 @@ Result CommitStagedRestore(const StagedRestore &stagedRestore,
     verified = VerifyRestoreSnapshot(stagedRestore, true);
     if (!verified.ok()) return verified;
     auto validatePathBudgets = [&]() -> Result {
-    // VerifyRestoreSnapshot binds this exact inventory before and after the
-    // pumped guard. Check its ordinary destination names directly: walking the
-    // longer temporary source with legacy Win32 APIs would reject valid final
-    // targets solely because Restore_Temp_XXXXXXXX lengthens the source path.
-    for (const auto &entry : stagedRestore.validation->entries) {
-      auto component = entry.relative.begin();
-      if (component == entry.relative.end() ||
-          !ComponentEquals(*component, L"Sites"))
-        continue;
-      if (++component == entry.relative.end())
-        continue;
-      const std::wstring clientName = component->wstring();
-      const bool directory =
-          (entry.information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-      if (ComponentEquals(entry.relative.parent_path(), L"Sites")) {
-        if (!directory || !Detail::IsValidClientDirectoryName(clientName))
-          return Failure(E_INVALIDARG,
-                         L"The staged restore contains an invalid client directory.");
-        if (!Detail::IsNewClientTargetPathWithinLegacyBudget(live, clientName))
+      const Result incoming = ValidateStagedRestoreDestination(stagedRestore, live);
+      if (!incoming.ok()) return incoming;
+      if (currentSitesExists) {
+        std::wstring recoveryPathBudgetError;
+        if (!Detail::IsTreeTargetWithinLegacyPathBudget(
+                live, recovery, &recoveryPathBudgetError)) {
           return Failure(
               HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE),
-              L"The client '" + clientName +
-                  L"' is too long for this ctSpaces data-folder location. "
-                  L"Current profile data was left unchanged.");
+              L"The current Sites data would exceed the safe Windows path "
+              L"budget in the pre-restore recovery folder. Current profile "
+              L"data was left unchanged. " +
+                  recoveryPathBudgetError);
+        }
       }
-      fs::path destination = live;
-      for (; component != entry.relative.end(); ++component)
-        destination /= *component;
-      const size_t maximum = directory
-          ? Detail::kLegacyMaximumDirectoryPathCharacters
-          : Detail::kLegacyMaximumFilePathCharacters;
-      if (destination.native().size() > maximum)
-        return Failure(
-            HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE),
-            L"The client '" + clientName +
-                L"' contains data that would exceed the safe Windows path "
-                L"budget at this ctSpaces data-folder location: " +
-                destination.wstring());
-    }
-
-    if (currentSitesExists) {
-      std::wstring recoveryPathBudgetError;
-      if (!Detail::IsTreeTargetWithinLegacyPathBudget(
-              live, recovery, &recoveryPathBudgetError)) {
-        return Failure(
-            HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE),
-            L"The current Sites data would exceed the safe Windows path "
-            L"budget in the pre-restore recovery folder. Current profile "
-            L"data was left unchanged. " +
-                recoveryPathBudgetError);
-      }
-    }
-    return {};
+      return {};
     };
     verified = validatePathBudgets();
     if (!verified.ok()) return verified;

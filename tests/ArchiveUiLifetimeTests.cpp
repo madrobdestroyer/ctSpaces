@@ -100,6 +100,8 @@ static constexpr unsigned kNotesSaveRefusalMode = 17;
 static constexpr unsigned kPostStageBrowserMode = 18;
 static constexpr unsigned kUnsupportedArchiveMode = 19;
 static constexpr unsigned kBrowserDuringConfirmationMode = 20;
+static constexpr unsigned kIncomingBudgetMode = 21;
+static constexpr unsigned kMovedRestoreDataMode = 22;
 static std::optional<ScopedKernelHandle> notesSaveLease;
 static bool armPostStageRefusal = false;
 static bool pickUnsupportedArchive = false;
@@ -151,6 +153,8 @@ void CtSpacesInstallerTestAfterClientDeletePreflight(const fs::path&){}
 static BOOL WINAPI SavePicker(OPENFILENAMEW*){++backupPickerCalls;return FALSE;}
 BOOL CtSpacesRestoreGuiTestPickArchive(OPENFILENAMEW *picker){
  ++pickerCalls;busyDuringPicker=g_bClientNotesBusy.load();
+ if (mode == kMovedRestoreDataMode)
+  return wcscpy_s(picker->lpstrFile, picker->nMaxFile, (fixture / L"moved.7z").c_str()) == 0;
  if (mode == kUnsupportedArchiveMode || mode == kBrowserDuringConfirmationMode)
   return wcscpy_s(picker->lpstrFile, picker->nMaxFile,
       (g_sDataDir / (pickUnsupportedArchive ? L"private.txt" : L"private.7z")).c_str()) == 0;
@@ -161,7 +165,7 @@ BOOL CtSpacesRestoreGuiTestPickArchive(OPENFILENAMEW *picker){
  }
  if((mode>=3&&mode<=kRestoredIconMode)||mode==kNotesConfirmCancelMode||
      mode==kNotesCommitMode||mode==kNotesShutdownQueryMode||mode==kNotesSaveRefusalMode||
-     mode==kPostStageBrowserMode)
+     mode==kPostStageBrowserMode||mode==kIncomingBudgetMode)
   return wcscpy_s(picker->lpstrFile,picker->nMaxFile,(g_sDataDir/L"private.7z").c_str())==0;
  return FALSE;
 }
@@ -177,7 +181,8 @@ CtBackup::Result CtSpacesRestoreGuiTestRunStage(const std::function<CtBackup::Re
   });
  }
  if((mode>=4&&mode<=kRestoredIconMode)||mode==kNotesCommitMode||mode==kNotesSaveRefusalMode||
-    mode==kPostStageBrowserMode||mode==kUnsupportedArchiveMode||mode==kBrowserDuringConfirmationMode)
+    mode==kPostStageBrowserMode||mode==kUnsupportedArchiveMode||mode==kBrowserDuringConfirmationMode||
+    mode==kIncomingBudgetMode||mode==kMovedRestoreDataMode)
   return RunArchiveTaskWithProgress(L"Private verified restore",operation);
  WndProc(g_hGui,WM_APP_PROFILE_EXITED,0,reinterpret_cast<LPARAM>(new ProfileExitPayload{0x7ffff713,L"Stale private session",BrowserKind::Edge,ProfileType::Standard,false,false}));
  exitDeferred=g_notesDeferredExits.size()==1;
@@ -190,6 +195,10 @@ void CtSpacesRestoreGuiTestAfterStage(CtBackup::StagedRestore& staged) {
  if (mode == kNotesCommitMode)
   notesOpenAfterStage = g_hNotesWindow && IsWindow(g_hNotesWindow);
  if ((mode == kNotesSaveRefusalMode || mode == kPostStageBrowserMode) && armPostStageRefusal) {
+  lastStagedRestore = staged;
+  CaptureLifecycleStage(staged);
+ }
+ if (mode == kIncomingBudgetMode) {
   lastStagedRestore = staged;
   CaptureLifecycleStage(staged);
  }
@@ -223,7 +232,8 @@ void CtSpacesRestoreGuiTestAfterStage(CtBackup::StagedRestore& staged) {
  }
 }
 CtBackup::Result CtSpacesRestoreGuiTestRunCommit(const std::function<CtBackup::Result(_7zUiCtx&)>&operation){
- if (mode == kNotesSaveRefusalMode || mode == kPostStageBrowserMode) ++postStageCommitCalls;
+ if (mode == kNotesSaveRefusalMode || mode == kPostStageBrowserMode || mode == kIncomingBudgetMode)
+  ++postStageCommitCalls;
  if (mode == kUnsupportedArchiveMode || mode == kBrowserDuringConfirmationMode)
   ++unsupportedArchiveCommitCalls;
  return RunArchiveTaskWithProgress(L"Private verified restore commit",[&](_7zUiCtx& context){
@@ -997,13 +1007,139 @@ static void RestorePostStageRefusal(unsigned testMode) {
  Audit();
 }
 
+static void IncomingBudgetRefusal(bool before) {
+ Seed(kIncomingBudgetMode);
+ const auto sites = g_sDataDir / L"Sites";
+ const auto client = sites / L"Alpha";
+ const auto notebook = client / client_notes::kNotebookFileName;
+ const auto source = g_sDataDir / L"source/Sites";
+ const auto archive = g_sDataDir / L"private.7z";
+ const auto livePrefix = sites.native().size() + 1;
+ constexpr auto fileLimit = CtBackup::Detail::kLegacyMaximumFilePathCharacters;
+ constexpr auto browserTail = CtBackup::Detail::kNewClientManagedFileTailCharacters;
+ if (livePrefix + browserTail >= fileLimit) throw std::runtime_error("Fixture root leaves no client path budget");
+ const std::wstring overlong(fileLimit - livePrefix - browserTail + 1, L'P');
+ const bool nameIsOrdinary = CtBackup::Detail::IsValidClientDirectoryName(overlong);
+ const bool fitsDestination = CtBackup::Detail::IsNewClientTargetPathWithinLegacyBudget(sites, overlong);
+ Check(nameIsOrdinary && !fitsDestination, "The archived client is valid but exceeds the final managed browser path reserve");
+ if (!nameIsOrdinary || fitsDestination) throw std::runtime_error("The private path fixture does not straddle the expected limit");
+ fs::create_directories(source / overlong);
+ std::ofstream(source / overlong / L"state.txt", std::ios::binary) << "valid incoming data";
+ if (!CtBackup::CreateValidated7zBackup(source, archive, CTSPACES_VERSION_TEXT, nullptr, nullptr).ok())
+  throw std::runtime_error("Could not create a valid archive with the longer ordinary client name");
+ fs::create_directories(client / L"Browsers");
+ std::ofstream(client / kClientSchemaMarkerName, std::ios::binary) << kClientSchemaMarkerText;
+ if (!WritePrivateProfileStringW(L"notes_window", L"help_seen", L"1", g_sConfigPath.c_str()))
+  throw std::runtime_error("Could not set private Notes fixture preferences");
+ const std::vector<client_notes::NotePage> saved{{L"Notes", true, "{\\rtf1\\ansi Existing saved text}", {}}};
+ if (!client_notes::WriteNotebook(client, saved, client_notes::ReadNotebook(client)))
+  throw std::runtime_error("Could not seed the exact original notebook");
+ const auto oldSites = PrivateObject(sites);
+ const auto oldNotebook = PrivateObject(notebook);
+ const auto oldSentinel = PrivateObject(client / L"sentinel");
+ const auto originalArchive = PrivateObject(archive);
+ ShowClientNotes(L"Alpha");
+ const HWND notes = g_hNotesWindow;
+ const HWND editor = GetDlgItem(notes, IDC_CLIENT_NOTES_TEXT);
+ auto *state = reinterpret_cast<ClientNotesDialogState *>(GetWindowLongPtrW(notes, DWLP_USER));
+ if (!notes || !editor || !state) throw std::runtime_error("The private Notes editor did not open");
+ constexpr wchar_t draft[] = L"Unsaved draft and Undo must survive path refusal";
+ SendMessageW(editor, EM_SETSEL, 0, -1);
+ SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(draft));
+ MarkNotesChanged(notes, *state);
+ KillTimer(notes, 1);
+ KillTimer(notes, 2);
+ const auto stillEditing = [&] {
+  return g_hNotesWindow == notes && IsWindow(notes) && GetDlgItem(notes, IDC_CLIENT_NOTES_TEXT) == editor &&
+         NotesWindowText(editor) == draft && SendMessageW(editor, EM_CANUNDO, 0, 0);
+ };
+ if (!stillEditing()) throw std::runtime_error("The native edit-and-Undo precondition failed");
+ GuiProfRestoreAll();
+ const bool sealed = pickerCalls == 1 && stageCalls == 1 && lastStagedRestore.validation &&
+     !stagedBefore.empty() && PrivateSnapshot(lastStagedRestore.stagingRoot) == stagedBefore &&
+     PrivateBytes(lastStagedRestore.payloadDir / overlong / L"state.txt") == "valid incoming data";
+ const bool undoRetained = stillEditing();
+ const bool savedUnchanged = PrivateObject(notebook) == oldNotebook;
+ const auto lastLine = lastNotice.find_last_of(L'\n');
+ const bool reported = lastNotice.find(L"too long") != std::wstring::npos &&
+     lastLine != std::wstring::npos &&
+     fs::path(lastNotice.substr(lastLine + 1)).lexically_normal() ==
+         lastStagedRestore.stagingRoot.lexically_normal();
+ Check(sealed, "The original valid archive reaches an exact retained stage");
+ Check(PrivateObject(sites) == oldSites && PrivateObject(client / L"sentinel") == oldSentinel &&
+       PrivateRecoveries().empty() && PrivateObject(archive) == originalArchive,
+       "The old collection and the valid archive survive, and recovery was not started");
+ Check(reported, "The refusal names the final path problem and retained verified stage");
+ if (before) {
+  Check(postStageCommitCalls == 1 && lastCommitResult.code == HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE) &&
+        !undoRetained && !savedUnchanged,
+        "Reproduce saving and closing Notes before an impossible path is refused");
+ } else {
+  Check(postStageCommitCalls == 0 && undoRetained && savedUnchanged,
+        "The path refusal keeps the original open editor, pending draft, native Undo, and saved bytes");
+ }
+ Check(g_bUiEnabled && !g_bClientNotesBusy.load() && !g_bArchiveTaskInProgress && IsWindowEnabled(g_hGui),
+       "The refused restore leaves the launcher idle");
+ std::cout << "RESTORE_INCOMING_BUDGET staged=" << sealed << " commitCalls=" << postStageCommitCalls
+           << " undoRetained=" << undoRetained << " savedUnchanged=" << savedUnchanged << " reported=" << reported << '\n';
+ if (IsWindow(notes)) SendMessageW(notes, WM_CLOSE, 0, 0);
+ Audit();
+}
+
+static void RestoreAfterDataFolderMoved(bool before) {
+ Seed(kMovedRestoreDataMode);
+ const auto moved = fixture / L"moved";
+ const auto source = fixture / L"input/Sites";
+ const auto archive = fixture / L"moved.7z";
+ const auto leaf = fs::path(L"Returned/sentinel");
+ fs::create_directories((source / leaf).parent_path());
+ std::ofstream(source / leaf, std::ios::binary) << "private incoming collection";
+ if (!CtBackup::CreateValidated7zBackup(source, archive, CTSPACES_VERSION_TEXT, nullptr, nullptr).ok())
+  throw std::runtime_error("The ordinary restore archive could not be created");
+ const auto originalArchive = PrivateObject(archive);
+ const auto originalCollection = PrivateSnapshot(g_sDataDir / L"Sites");
+ const auto originalData = PrivateObject(g_sDataDir);
+ if (g_sDataDir.parent_path() != fixture || moved.parent_path() != fixture ||
+     fs::exists(moved) || !CtBackup::Detail::IsNewClientTargetPathWithinLegacyBudget(g_sDataDir / L"Sites", L"Returned"))
+  throw std::runtime_error("The short private restore roots are not ready");
+ fs::rename(g_sDataDir, moved);
+ Check(!fs::exists(g_sDataDir) && PrivateObject(moved) == originalData,
+       "Move the known ordinary data folder away while the private launcher stays open");
+ GuiProfRestoreAll();
+ const auto live = g_sDataDir / L"Sites";
+ const bool installed = fs::is_regular_file(live / leaf) &&
+       PrivateBytes(live / leaf) == "private incoming collection";
+ const bool movedIntact = PrivateObject(moved) == originalData &&
+       PrivateSnapshot(moved / L"Sites") == originalCollection && PrivateObject(archive) == originalArchive;
+ const bool reported = lastNotice.find(before ? L"A safe pre-restore recovery location could not be selected" : L"Restore complete.") !=
+       std::wstring::npos;
+ Check(pickerCalls == 1 && (before ? stageCalls == 0 && !fs::exists(g_sDataDir) :
+       stageCalls == 1 && installed && !fs::exists(live / L"Alpha")),
+       before ? "The original launcher refuses before staging when its data folder has been moved" :
+       "Restore recreates the missing data folder and installs the verified collection");
+ Check(movedIntact, "The moved collection and the selected backup keep their exact objects and bytes");
+ Check(reported && (before || (PrivateRecoveries().empty() &&
+           lastNotice.find(L"Your previous profile data was kept here") == std::wstring::npos)),
+       "The result reports what happened without claiming a nonexistent recovery copy");
+ Check(g_bUiEnabled && !g_bClientNotesBusy.load() && !g_bArchiveTaskInProgress && IsWindowEnabled(g_hGui),
+       "The launcher returns to its idle state");
+ std::cout << "RESTORE_MOVED_DATA stageCalls=" << stageCalls << " installed=" << installed
+           << " movedIntact=" << movedIntact << " reported=" << reported << '\n';
+ Audit();
+}
+
 int wmain(int argc,wchar_t** argv){std::vector<HWINEVENTHOOK> hooks;try{
  std::cout<<std::unitbuf;
  const bool notesSaveProof = argc == 2 && std::wstring_view(argv[1]) == L"--notes-save-refusal";
  const bool postStageBrowserProof = argc == 2 && std::wstring_view(argv[1]) == L"--post-stage-browser";
  const bool unsupportedArchiveProof = argc == 2 && std::wstring_view(argv[1]) == L"--unsupported-archive";
  const bool browserConfirmationProof = argc == 2 && std::wstring_view(argv[1]) == L"--browser-during-confirmation";
- if(argc!=1 && !notesSaveProof && !postStageBrowserProof && !unsupportedArchiveProof && !browserConfirmationProof)
+ const bool incomingBudgetBefore = argc == 2 && std::wstring_view(argv[1]) == L"--incoming-path-budget-before";
+ const bool incomingBudgetProof = argc == 2 && std::wstring_view(argv[1]) == L"--incoming-path-budget-refusal";
+ const bool movedDataBefore = argc == 2 && std::wstring_view(argv[1]) == L"--restore-moved-data-before";
+ const bool movedDataProof = argc == 2 && std::wstring_view(argv[1]) == L"--restore-moved-data";
+ if(argc!=1 && !notesSaveProof && !postStageBrowserProof && !unsupportedArchiveProof && !browserConfirmationProof &&
+    !incomingBudgetBefore && !incomingBudgetProof && !movedDataBefore && !movedDataProof)
   throw std::runtime_error("Unknown archive UI argument refused");
  const auto noActivation=SetWindowsHookExW(WH_CBT,BackgroundCbt,nullptr,GetCurrentThreadId());
  if(!noActivation)throw std::runtime_error("Native no-activation guard unavailable");
@@ -1014,9 +1150,14 @@ int wmain(int argc,wchar_t** argv){std::vector<HWINEVENTHOOK> hooks;try{
  g_hGui=CreateWindowExW(WS_EX_NOACTIVATE,cls.lpszClassName,L"Private archive UI",WS_OVERLAPPED,0,0,600,240,nullptr,nullptr,g_hInst,nullptr);if(!g_hGui)throw std::runtime_error("Hidden owner unavailable");
  fixture=retained_fixture::CreateRoot(fs::current_path()/L"build/qa-aui",L"fixture");
  std::wcout<<L"FIXTURE_ROOT="<<fixture.wstring()<<L'\n';
- if (notesSaveProof || postStageBrowserProof || unsupportedArchiveProof || browserConfirmationProof) {
+ if (movedDataBefore || movedDataProof) {
+  RestoreAfterDataFolderMoved(movedDataBefore);
+ } else if (notesSaveProof || postStageBrowserProof || unsupportedArchiveProof || browserConfirmationProof ||
+     incomingBudgetBefore || incomingBudgetProof) {
   InitializeArchiveUiNotesControls();
-  if (unsupportedArchiveProof || browserConfirmationProof)
+  if (incomingBudgetBefore || incomingBudgetProof)
+   IncomingBudgetRefusal(incomingBudgetBefore);
+  else if (unsupportedArchiveProof || browserConfirmationProof)
    RestoreBeforeStagingRefusal(browserConfirmationProof ? kBrowserDuringConfirmationMode : kUnsupportedArchiveMode);
   else
    RestorePostStageRefusal(notesSaveProof ? kNotesSaveRefusalMode : kPostStageBrowserMode);

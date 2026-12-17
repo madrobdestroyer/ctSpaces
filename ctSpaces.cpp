@@ -29,6 +29,7 @@
 #include "ClientDeletionSafety.h"
 #include "TransientProfileIdentity.h"
 #include "ClientNotes.h"
+#include "WebAddress.h"
 #include "CleanupResultPages.h"
 #include "ConfigPersistence.h"
 #include "GuidedWalkthrough.h"
@@ -463,6 +464,10 @@ static bool g_bPinnedDragCancelled = false;
 #define WM_APP_SWITCH_NOTES_CLIENT (WM_APP + 24)
 #define WM_APP_REFRESH_NOTES_ICON (WM_APP + 25)
 #define WM_APP_EXIT_CTSPACES (WM_APP + 26)
+#define WM_APP_CLIENT_SHORTCUT (WM_APP + 27)
+
+// The launcher UI thread owns at most one accepted shortcut request.
+static std::optional<std::wstring> g_pendingClientShortcut;
 struct NotesClientRequest { std::wstring client; uint64_t note=0; };
 
 static int GetMainGuiHeightDip() {
@@ -1333,14 +1338,15 @@ static bool SaveClientTitlePreference() {
         std::wstring(g_bClientTitleFirst.load() ? L"1" : L"0")}});
 }
 
-static void LoadClientTitlePreference() {
+static void LoadLauncherBooleanPreferences() {
   if (g_sConfigPath.empty())
     return;
   if (!HasReadableConfigFile())
     return;
-  g_bClientTitleFirst =
-      GetPrivateProfileIntW(L"user", L"client_title_first", 0,
-                            g_sConfigPath.c_str()) != 0;
+  g_bClientTitleFirst = config_persistence::ReadIniBoolean(
+      g_sConfigPath, L"user", L"client_title_first");
+  g_minimizeToTray = config_persistence::ReadIniBoolean(
+      g_sConfigPath, L"user", L"minimize_to_tray");
 }
 
 static void LoadBrowserPreference() {
@@ -3899,7 +3905,8 @@ static int IcoDim(BYTE b) { return (b == 0) ? 256 : (int)b; }
 static HICON LoadIconResBestDownscale(HINSTANCE hInst, int groupIconResId,
                                       int cxDesired, int cyDesired);
 static HICON LoadIconFromIcoBestDownscale(const fs::path &icoPath,
-                                          int pxDesired);
+                                          int pxDesired,
+                                          bool *readUnavailable = nullptr);
 static HFONT CreateSmallerFontFrom(HFONT baseFont, int pxHeight, UINT dpi);
 static HICON ScaleIconDown_HQ(HICON hSrc, int dstCx, int dstCy);
 static bool GetIconSizePx(HICON hIcon, int &w, int &h);
@@ -4980,8 +4987,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE,
   try {
     LoadBakedThemesFromHeader();
     LoadThemePreference();
-    LoadClientTitlePreference();
-    g_minimizeToTray=GetPrivateProfileIntW(L"user",L"minimize_to_tray",0,g_sConfigPath.c_str())!=0;
+    LoadLauncherBooleanPreferences();
     LoadBrowserPreference();
     LoadGlobalTabLayoutPreference();
     LoadArchivedClients();
@@ -5559,6 +5565,35 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam,
       }
       return FALSE;
     }
+    if (g_pendingClientShortcut || g_isShuttingDown.load())
+      return FALSE;
+
+    // A modal launch rejection cannot run inside SendMessageTimeout. Confirm
+    // receipt after copying and posting, then process it on the normal loop.
+    try {
+      std::wstring arguments(text, length);
+      if (!HasClientLaunchRequest(arguments))
+        return FALSE;
+      g_pendingClientShortcut.emplace(std::move(arguments));
+    } catch (...) {
+      return FALSE;
+    }
+    if (!PostMessageW(hWnd, WM_APP_CLIENT_SHORTCUT, 0, 0)) {
+      g_pendingClientShortcut.reset();
+      return FALSE;
+    }
+    return TRUE;
+  }
+  case WM_APP_CLIENT_SHORTCUT: {
+    auto arguments = std::exchange(g_pendingClientShortcut, std::nullopt);
+    if (!arguments || g_isShuttingDown.load())
+      return 0;
+    if (g_bCleanupBusy.load() || g_bClientNotesBusy.load() ||
+        g_bCloseAllClientsPending) {
+      MessageBoxW(hWnd, L"ctSpaces is finishing another profile action.",
+                  L"Please Wait", MB_OK | MB_ICONINFORMATION);
+      return 0;
+    }
     if (g_hGuideDialog && IsWindow(g_hGuideDialog)) {
       // Do not let a read-only modal guide delay a client shortcut. This is
       // not a user Skip/Close action, so it must preserve welcome and read
@@ -5571,9 +5606,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam,
       DismissQuickTour(false);
     }
     ShowLauncherForeground(hWnd);
-    return ProcessClientLaunchRequest(std::wstring(text, length), true)
-               ? TRUE
-               : FALSE;
+    ProcessClientLaunchRequest(*arguments, true);
+    return 0;
   }
   case WM_COMMAND: {
     if (g_bCleanupBusy.load() || g_bClientNotesBusy.load() ||
@@ -6339,6 +6373,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam,
       DismissQuickTour(false);
     return 0;
   case WM_DESTROY: {
+    g_pendingClientShortcut.reset();
     RemoveLauncherTrayIcon(hWnd);g_launcherInTray=false;
     DismissQuickTourForOwnerClosing();
     for (auto hbmp : g_menuBitmaps) {
@@ -6715,6 +6750,30 @@ static void RefreshIconCacheSource(const std::wstring &clientName,
     cacheSet.sourceSize = sourceSize;
     cacheSet.sourceWriteStamp = sourceWriteStamp;
   }
+}
+
+// Caller holds g_iconCacheMutex and has refreshed the source metadata.
+// A failed read can clear without any file change. Only cache a negative
+// result when we could actually inspect the icon.
+static HICON GetCachedClientIconLocked(IconCacheSet &cacheSet,
+                                       const fs::path &iconPath, int px,
+                                       bool *retry = nullptr) {
+  if (!cacheSet.sourceExists) {
+    if (retry)
+      *retry = true;
+    return nullptr;
+  }
+  const auto cached = cacheSet.byPx.find(px);
+  if (cached != cacheSet.byPx.end())
+    return cached->second;
+
+  bool unreadable = false;
+  HICON icon = LoadIconFromIcoBestDownscale(iconPath, px, &unreadable);
+  if (!unreadable)
+    cacheSet.byPx[px] = icon;
+  else if (retry)
+    *retry = true;
+  return icon;
 }
 
 static void ClearClientIconCache(const std::wstring &clientName) {
@@ -7653,8 +7712,7 @@ static CtBackup::Result ExtractLegacyZip(const fs::path &zipPath,
             L"$attributes=[int64]$entry.ExternalAttributes;"
             L"if(($attributes -band 1024) -ne 0 -or "
             L"((($attributes -shr 16) -band 61440) -eq 40960)){"
-            L"throw 'ZIP reparse points and links are not allowed.'}}}"
-            L"finally{$zip.Dispose()};"
+            L"throw 'ZIP reparse points and links are not allowed.'}}"
             L"if($count -eq 0){throw 'The ZIP is empty.'};"
             L"$drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($destination));"
             L"$reserve=[Math]::Max($minimumReserve,"
@@ -7663,8 +7721,11 @@ static CtBackup::Result ExtractLegacyZip(const fs::path &zipPath,
             L"if($drive.AvailableFreeSpace -le $reserve -or "
             L"$required -gt ($drive.AvailableFreeSpace-$reserve)){"
             L"throw 'Insufficient disk space for safe ZIP staging.'};"
-            L"Expand-Archive -LiteralPath $archive "
-            L"-DestinationPath ([System.Management.Automation.WildcardPattern]::Escape($destination)) -Force;"
+            // Use the already validated archive and a literal staging path.
+            // An inherited module search path can hide Expand-Archive even
+            // when Windows PowerShell and both ZIP assemblies are available.
+            L"[IO.Compression.ZipFileExtensions]::ExtractToDirectory("
+            L"$zip,$destination)}finally{$zip.Dispose()};"
             L"}finally{$stream.Dispose()}}catch{"
             L"for($cause=$_.Exception;$null -ne $cause;$cause=$cause.InnerException){"
             L"if($cause.HResult -eq ";
@@ -8110,13 +8171,21 @@ extern void CtSpacesRestoreGuiTestAfterStage(CtBackup::StagedRestore &staged);
 extern void CtSpacesRestoreGuiTestBeforeCommitGuard();
 #endif
 
-static CtBackup::Result CreateRestoreStagingDirectory(
-    fs::path &staging, std::optional<ScopedKernelHandle> &reservation) {
+static CtBackup::Result PrepareRestoreFolders(
+    fs::path &staging, fs::path &recovery,
+    std::optional<ScopedKernelHandle> &reservation) {
   staging.clear();
+  recovery.clear();
   try {
     fs::create_directories(g_sDataDir);
     if (!IsSafeExistingDirectory(g_sDataDir))
       return {E_INVALIDARG, L"The restore data folder is not a real safe directory."};
+    DWORD recoveryPathError = ERROR_SUCCESS;
+    recovery = UniqueRecoveryPath(g_sDataDir, GetBackupTimestamp(), &recoveryPathError);
+    if (recovery.empty())
+      return {HRESULT_FROM_WIN32(recoveryPathError ? recoveryPathError : ERROR_GEN_FAILURE),
+              L"A safe pre-restore recovery location could not be selected. "
+              L"Current profile data was left unchanged."};
     for (unsigned attempt = 0; attempt < 64; ++attempt) {
       std::wstring suffix;
 #ifdef CTSPACES_RESTORE_GUI_TEST_HOOKS
@@ -8279,41 +8348,34 @@ void GuiProfRestoreAll() {
     return;
   }
 
-  const std::wstring stamp = GetBackupTimestamp();
-  fs::path tempDir;
+  fs::path tempDir, backupDir;
   const fs::path sitesDir = g_sDataDir / "Sites";
-  DWORD recoveryPathError = ERROR_SUCCESS;
-  const fs::path backupDir = UniqueRecoveryPath(g_sDataDir, stamp, &recoveryPathError);
-  if (backupDir.empty()) {
-    const CtBackup::Result failure{
-        HRESULT_FROM_WIN32(recoveryPathError ? recoveryPathError : ERROR_GEN_FAILURE),
-        L"A safe pre-restore recovery location could not be selected. "
-        L"Current profile data was left unchanged."};
-    MessageBoxW(g_hGui, ArchiveFailureMessage(L"The restore could not start.", failure).c_str(),
+
+  std::optional<ScopedKernelHandle> stageReservation;
+  const CtBackup::Result reservation = PrepareRestoreFolders(tempDir, backupDir, stageReservation);
+  if (!reservation.ok()) {
+    MessageBoxW(g_hGui, ArchiveFailureMessage(L"The restore could not start.", reservation).c_str(),
                 L"Restore Data", MB_OK | MB_ICONERROR);
     SetUiState(true);
     return;
   }
 
-  std::optional<ScopedKernelHandle> stageReservation;
-  const CtBackup::Result reservation = CreateRestoreStagingDirectory(tempDir, stageReservation);
-  if (!reservation.ok()) {
-    MessageBox(g_hGui, ArchiveFailureMessage(L"A restore staging folder could not be reserved.", reservation).c_str(), L"Restore Data",
-               MB_OK | MB_ICONERROR);
-    SetUiState(true);
-    return;
-  }
-
   CtBackup::StagedRestore stagedRestore;
+  CtBackup::Result incomingPaths;
   const auto stageOperation = [&](auto &context) {
-        if (!legacyZip)
-          return CtBackup::StageValidated7zRestore(
-              archivePath, tempDir, &_7zProgress, &context, stagedRestore);
-        CtBackup::Result result = ExtractLegacyZip(archivePath, tempDir);
-        if (!result.ok())
-          return result;
-        return NormalizeLegacyZipStaging(tempDir, stagedRestore);
-      };
+    CtBackup::Result result;
+    if (!legacyZip) {
+      result = CtBackup::StageValidated7zRestore(
+          archivePath, tempDir, &_7zProgress, &context, stagedRestore);
+    } else {
+      result = ExtractLegacyZip(archivePath, tempDir);
+      if (result.ok())
+        result = NormalizeLegacyZipStaging(tempDir, stagedRestore);
+    }
+    if (result.ok())
+      incomingPaths = CtBackup::ValidateStagedRestoreDestination(stagedRestore, sitesDir);
+    return result;
+  };
   CtBackup::Result stageResult;
 #ifdef CTSPACES_RESTORE_GUI_TEST_HOOKS
   stageResult = CtSpacesRestoreGuiTestRunStage(stageOperation);
@@ -8353,6 +8415,13 @@ void GuiProfRestoreAll() {
             .c_str(),
         L"Restore Cancelled", MB_OK | MB_ICONWARNING);
     SetUiState(true);
+    return;
+  }
+
+  if (!incomingPaths.ok()) {
+    auto message = ArchiveFailureMessage(L"The restored data could not be installed.", incomingPaths);
+    message += L"\n\nThe verified staging data was retained here:\n" + tempDir.wstring();
+    MessageBoxW(g_hGui, message.c_str(), L"Restore Data", MB_OK | MB_ICONERROR);
     return;
   }
 
@@ -8861,17 +8930,18 @@ static ProfileUseState ProbeAnySitesProfileInUse(std::wstring &errorDetails) {
 }
 
 static bool IsValidWebUrl(const std::wstring &url) {
-  if (url.empty() || url.size() > 8192 ||
-      url.find_first_of(L"\r\n\"") != std::wstring::npos) {
+  if (!web_address::Valid(url,8192))
     return false;
-  }
-
+  // Validate the authority independently. WinHTTP can treat a colon in
+  // a pathless query or fragment as a port delimiter, including on IPv6.
+  const auto suffix=url.find_first_of(L"/?#",url.find(L"://")+3);
+  const auto origin=url.substr(0,suffix)+L"/";
   URL_COMPONENTSW components{};
   components.dwStructSize = sizeof(components);
   components.dwHostNameLength = (DWORD)-1;
   components.dwUrlPathLength = (DWORD)-1;
   components.dwExtraInfoLength = (DWORD)-1;
-  if (!WinHttpCrackUrl(url.c_str(), 0, 0, &components))
+  if (!WinHttpCrackUrl(origin.c_str(), 0, 0, &components))
     return false;
   return (components.nScheme == INTERNET_SCHEME_HTTP ||
           components.nScheme == INTERNET_SCHEME_HTTPS) &&
@@ -9121,9 +9191,26 @@ static bool CreateUniqueWorkDirectory(const fs::path &base,
     return false;
 
   for (unsigned attempt = 0; attempt < 32; ++attempt) {
-    workRoot =
-        base / std::format(L"{}-{}-{}-{}", label, GetCurrentProcessId(),
-                           GetTickCount64(), attempt);
+    const auto name = std::format(L"{}-{}-{}-{}", label, GetCurrentProcessId(),
+                                  GetTickCount64(), attempt);
+    workRoot = base / name;
+    if (!CtBackup::Detail::IsNewClientTargetPathWithinLegacyBudget(workRoot, label)) {
+      // A long data path can fit the profile but not the PID/uptime label.
+      // Find the available component length using the same managed-tail
+      // check as the caller. The placeholder is never created and cannot
+      // collide with the sibling helper's one-character alphabet.
+      std::wstring budget(name.size(), L'!');
+      do {
+        budget.pop_back();
+        if (budget.empty()) {
+          errorDetails = L"There is no room for a temporary profile directory.";
+          return false;
+        }
+      } while (!CtBackup::Detail::IsNewClientTargetPathWithinLegacyBudget(
+          base / budget, label));
+      if (!TryMakeUniqueSiblingStagePath(base / budget, L"", workRoot, errorDetails))
+        return false;
+    }
     if (CreateDirectoryW(workRoot.c_str(), nullptr))
       return workNamespace.CaptureNamespace(workRoot, errorDetails);
     if (GetLastError() != ERROR_ALREADY_EXISTS)
@@ -9241,7 +9328,7 @@ static bool EnsureBrowserSlotForClient(const std::wstring &clientName,
   const fs::path workBase = g_sDataDir / L"_ProfileCreate";
   fs::path workRoot;
   client_deletion_safety::BoundTree workNamespace;
-  if (!CreateUniqueWorkDirectory(workBase, L"slot", workRoot,
+  if (!CreateUniqueWorkDirectory(workBase, L"Slot", workRoot,
                                  workNamespace, errorDetails)) {
     errorDetails =
         L"The ctSpaces data-folder path is too long, or a safe browser-slot "
@@ -9358,7 +9445,7 @@ static bool CreateNewV2Client(const std::wstring &clientName,
   const fs::path workBase = g_sDataDir / L"_ProfileCreate";
   fs::path workRoot;
   client_deletion_safety::BoundTree workNamespace;
-  if (!CreateUniqueWorkDirectory(workBase, L"client", workRoot,
+  if (!CreateUniqueWorkDirectory(workBase, L"Client", workRoot,
                                  workNamespace, errorDetails)) {
     errorDetails =
         L"The ctSpaces data-folder path is too long, or a safe client staging "
@@ -12121,7 +12208,9 @@ ParseClientLaunchRequest(const std::wstring &arguments) {
     }
   }
   LocalFree(argumentValues);
-  if (request.clientName.empty())
+  // An omitted URL means open the profile. An explicitly empty website
+  // target is an incomplete shortcut and must not queue that fallback.
+  if (request.clientName.empty() || (urlSeen && request.url.empty()))
     return std::nullopt;
   return request;
 }
@@ -13845,16 +13934,11 @@ static void RefreshOpenClientWindowIcon(const std::wstring &clientName,
       std::lock_guard<std::mutex> cacheLock(g_iconCacheMutex);
       auto &cacheSet = g_iconCache[clientName];
       RefreshIconCacheSource(clientName, cacheSet, iconPath);
-      auto getIconPx = [&](int px) -> HICON {
-        auto it = cacheSet.byPx.find(px);
-        if (it != cacheSet.byPx.end())
-          return it->second;
-        HICON h = LoadIconFromIcoBestDownscale(iconPath, px);
-        cacheSet.byPx[px] = h;
-        return h;
-      };
-      hSmall = getIconPx(pxSmall);
-      hBig = getIconPx(pxBig);
+      bool retry = false;
+      hSmall = GetCachedClientIconLocked(cacheSet, iconPath, pxSmall, &retry);
+      hBig = GetCachedClientIconLocked(cacheSet, iconPath, pxBig, &retry);
+      if (retry)
+        continue;
     }
 
     ApplyWindowIcons(ew, hSmall, hBig, forceNotify);
@@ -15303,35 +15387,30 @@ void WatcherThread(std::stop_token stopToken) {
 
           HICON hSmall = nullptr;
           HICON hBig = nullptr;
+          bool retry = false;
           {
             std::lock_guard<std::mutex> cacheLock(g_iconCacheMutex);
             auto &cacheSet = g_iconCache[clientName];
             RefreshIconCacheSource(clientName, cacheSet, iconPath);
-            const auto getIconPx = [&](int px) -> HICON {
-              auto it = cacheSet.byPx.find(px);
-              if (it != cacheSet.byPx.end())
-                return it->second;
-
-              HICON icon = nullptr;
-              if (hasIcon)
-                icon = LoadIconFromIcoBestDownscale(iconPath, px);
-              cacheSet.byPx[px] = icon;
-              return icon;
-            };
-            hSmall = getIconPx(pxSmall);
-            hBig = getIconPx(pxBig);
+            if (hasIcon) {
+              hSmall = GetCachedClientIconLocked(cacheSet, iconPath, pxSmall, &retry);
+              hBig = GetCachedClientIconLocked(cacheSet, iconPath, pxBig, &retry);
+            }
           }
 
-          const bool iconsApplied = ApplyWindowIcons(ew, hSmall, hBig);
-          const bool identityApplied =
-              SetWindowAppId(ew, appId,
-                             hasIcon ? iconPath : fs::path(), clientRoot);
+          // A locked file can still have a valid revision. Leave the previous
+          // icons in place until both sizes have been read successfully.
+          if (!retry) {
+            const bool iconsApplied = ApplyWindowIcons(ew, hSmall, hBig);
+            const bool identityApplied =
+                SetWindowAppId(ew, appId,
+                               hasIcon ? iconPath : fs::path(), clientRoot);
 
-          // Browser windows can reject identity updates briefly while they are
-          // being created. Cache only a fully applied revision so the watcher
-          // retries transient failures on its next pass.
-          if (iconsApplied && identityApplied)
-            assignedWindowIdentities[ew] = expectedIdentity;
+            // A new window may also reject an update. Only a fully applied
+            // revision can stop the watcher retrying on its next pass.
+            if (iconsApplied && identityApplied)
+              assignedWindowIdentities[ew] = expectedIdentity;
+          }
         }
 
         assigned = assignedWindowIdentities.find(ew);
@@ -15512,8 +15591,17 @@ bool FindBrowsers() {
       }
     }
   }
-  return (!g_sEdgePath.empty() || !g_sChromePath.empty() ||
-          !g_sBravePath.empty() || !g_sFirefoxPath.empty());
+  if (!GetBrowserExecutable(g_selectedBrowser).empty())
+    return true;
+
+  for (const BrowserKind browser : {BrowserKind::Edge, BrowserKind::Chrome,
+                                    BrowserKind::Brave, BrowserKind::Firefox}) {
+    if (!GetBrowserExecutable(browser).empty()) {
+      g_selectedBrowser = browser;
+      return true;
+    }
+  }
+  return false;
 }
 
 constexpr DWORD kBrowserShutdownGraceMs = 8000;
@@ -18306,7 +18394,8 @@ static void NotesCharacterFormat(HWND dialog, ClientNotesDialogState &state, DWO
     DWORD effect, COLORREF color = 0, LONG height = 0,bool collectLinkEdit=true);
 static bool NotesListKey(HWND edit, UINT message, WPARAM key);
 static void RefreshNotesTabs(HWND dialog, ClientNotesDialogState &state);
-static bool LoadNotesPage(HWND dialog, ClientNotesDialogState &state);
+static bool LoadNotesPage(HWND dialog, ClientNotesDialogState &state,
+    const std::function<bool()> &commitSelection = {});
 static void LayoutClientNotes(HWND dialog, UINT dpi);
 static int NotesFindHeight(const ClientNotesDialogState &state);
 static void LayoutNotesFindPanel(HWND dialog, ClientNotesDialogState &state,
@@ -18772,6 +18861,13 @@ static void UpdateNotesToolbar(HWND dialog, ClientNotesDialogState &state) {
 }
 
 static bool ValidNotesUrl(std::wstring_view url) {
+  return web_address::Valid(url,2048);
+}
+
+// The old text predicate is retained only for restoring existing notebook
+// metadata and recovering an edit. Never launch or create a link through it.
+static bool ReadableStoredNotesUrl(std::wstring_view url) {
+  if (ValidNotesUrl(url))return true;
   if (url.size() < 9 || url.size() > 2048)
     return false;
   const bool scheme = (url.size() >= 8 &&
@@ -19251,9 +19347,18 @@ static bool NotesRangeLinkEffects(HWND edit,const CHARRANGE &selection,LONG *eff
   if (extended) extended->Release();if (font) font->Release();if (range) range->Release();if (document) document->Release();
   return linked;
 }
-static LONG NotesRegisterLinkCookie(ClientNotesDialogState &state,uint64_t id,const std::wstring &url) {
+// A cookie identifies a contiguous caption as well as its immutable URL.
+// Two alternating cookies suffice for any run of adjacent equal destinations.
+static LONG NotesRegisterLinkCookie(ClientNotesDialogState &state,uint64_t id,const std::wstring &url,
+                                    LONG avoid=0,LONG prefer=0) {
   auto &registry=state.editorLinks[id];
-  for(const auto &[cookie,address]:registry.urls) if(address==url) {
+  if(prefer && prefer!=avoid) {
+    const auto found=registry.urls.find(prefer);
+    if(found!=registry.urls.end() && found->second==url) {
+      registry.lastUse[prefer]=++registry.useCounter;return prefer;
+    }
+  }
+  for(const auto &[cookie,address]:registry.urls) if(cookie!=avoid && address==url) {
     registry.lastUse[cookie]=++registry.useCounter;return cookie;
   }
   if(registry.nextCookie==LONG_MAX) return 0;
@@ -19423,7 +19528,7 @@ static bool NotesCaptureLinkMappings(HWND edit,ClientNotesDialogState &state,cli
     if(!page.links.empty() || !page.linkRanges.empty()) {page.links.clear();page.linkRanges.clear();page.linkRangesKnown=false;state.metadataChanged=true;}
     return true;
   }
-  std::vector<std::pair<std::wstring,std::wstring>> links;std::vector<LONG> live;std::vector<client_notes::LinkRange> ranges;
+  std::vector<std::pair<std::wstring,std::wstring>> links;std::set<LONG> live;std::vector<client_notes::LinkRange> ranges;
   IUnknown *ole=nullptr;ITextDocument *document=nullptr;ITextRange *range=nullptr;
   SendMessageW(edit,EM_GETOLEINTERFACE,0,reinterpret_cast<LPARAM>(&ole));
   if(ole) {ole->QueryInterface(__uuidof(ITextDocument),reinterpret_cast<void **>(&document));ole->Release();}
@@ -19443,7 +19548,7 @@ static bool NotesCaptureLinkMappings(HWND edit,ClientNotesDialogState &state,cli
       const auto target=static_cast<uint32_t>(previous-links.begin());
       if(previous==links.end()) links.emplace_back(label,address->second);
       ranges.push_back({static_cast<uint32_t>(begin-base),static_cast<uint32_t>(last-base),target});
-      live.push_back(pending);
+      live.insert(pending);
     }
     label.clear();
   };
@@ -19470,14 +19575,15 @@ static bool NotesCaptureLinkMappings(HWND edit,ClientNotesDialogState &state,cli
     page.linkRanges=std::move(ranges);page.linkRangesKnown=!page.links.empty();
     state.metadataChanged=true;
   }
-  // Retain 256 live targets plus 256 native Undo records. RichEdit counts the
+  // Keep every live cookie (up to two per target) plus room for 256 Undo
+  // records, retaining the ordinary 512-cookie budget. RichEdit counts the
   // individual records inside an edit collection against that limit, rather
   // than the grouped actions shown to the user. Touch replaced/removed targets
   // before editing and never prune a live target or reuse a cookie ID.
-  while(!scope && registry.urls.size()>512) {
+  while(!scope && registry.urls.size()>(std::max)(size_t{512},live.size()+256)) {
     auto oldest=registry.urls.end();
     for(auto it=registry.urls.begin();it!=registry.urls.end();++it) {
-      if(std::find(live.begin(),live.end(),it->first)!=live.end()) continue;
+      if(live.contains(it->first)) continue;
       if(oldest==registry.urls.end() || registry.lastUse[it->first]<registry.lastUse[oldest->first]) oldest=it;
     }
     if(oldest==registry.urls.end()) break;
@@ -19513,8 +19619,11 @@ static bool NotesRestoreMappedLinks(HWND edit,ClientNotesDialogState &state,cons
   if(!client_notes::ValidLinkRanges(page.linkRanges,page.linkRangesKnown,page.links.size())) return false;
   bool ok=true;
   CHARRANGE original{};NotesSelection(edit,original);
+  LONG previousEnd=-1,previousCookie=0;
   const auto bind=[&](const CHARRANGE &range,const std::wstring &url) {
-    const LONG cookie=NotesRegisterLinkCookie(state,page.id,url);
+    const LONG cookie=NotesRegisterLinkCookie(state,page.id,url,
+        previousEnd==range.cpMin ? previousCookie : 0);
+    previousCookie=cookie;previousEnd=range.cpMax;
     CHARFORMAT2W format{sizeof(format)};format.dwMask=CFM_LINK|CFM_LINKPROTECTED|CFM_COLOR;format.dwEffects=CFE_LINK|CFE_LINKPROTECTED;
     format.crTextColor=g_bThemeIsDark ? RGB(138,205,235) : RGB(0,91,158);
     SendMessageW(edit,EM_EXSETSEL,0,reinterpret_cast<LPARAM>(&range));SendMessageW(edit,EM_SETCHARFORMAT,SCF_SELECTION,reinterpret_cast<LPARAM>(&format));
@@ -19526,7 +19635,7 @@ static bool NotesRestoreMappedLinks(HWND edit,ClientNotesDialogState &state,cons
     const LONG offset=scope ? scope->cpMin : 0,limit=scope ? (std::min)(scope->cpMax,length) : length;
     for(const auto &range:page.linkRanges) {
       const auto &[label,url]=page.links[range.target];const CHARRANGE actual{offset+static_cast<LONG>(range.first),offset+static_cast<LONG>(range.last)};
-      if(actual.cpMin<offset || actual.cpMax>limit || !ValidNotesUrl(url) || NotesRangeText(edit,actual.cpMin,actual.cpMax)!=label) {ok=false;break;}
+      if(actual.cpMin<offset || actual.cpMax>limit || !ReadableStoredNotesUrl(url) || NotesRangeText(edit,actual.cpMin,actual.cpMax)!=label) {ok=false;break;}
     }
     if(ok) for(const auto &range:page.linkRanges) ok=bind({offset+static_cast<LONG>(range.first),offset+static_cast<LONG>(range.last)},page.links[range.target].second) && ok;
     SendMessageW(edit,EM_EXSETSEL,0,reinterpret_cast<LPARAM>(&original));return ok;
@@ -19537,7 +19646,7 @@ static bool NotesRestoreMappedLinks(HWND edit,ClientNotesDialogState &state,cons
   for(size_t i=0;i<page.links.size();++i) for(size_t j=0;j<i;++j)
     if(page.links[i].first==page.links[j].first && page.links[i].second!=page.links[j].second) return false;
   for (const auto &[label,url]:page.links) {
-    if (label.empty() || !ValidNotesUrl(url)) continue;
+    if (label.empty() || !ReadableStoredNotesUrl(url)) continue;
     FINDTEXTEXW find{{scope ? scope->cpMin : 0,scope ? scope->cpMax : -1},label.c_str(),{}};
     std::vector<CHARRANGE> candidates;
     while (SendMessageW(edit,EM_FINDTEXTEXW,FR_DOWN|FR_MATCHCASE,reinterpret_cast<LPARAM>(&find))>=0) {
@@ -20435,7 +20544,8 @@ static void NotesTrimEditors(ClientNotesDialogState &state) {
   }
 }
 
-static bool LoadNotesPage(HWND dialog, ClientNotesDialogState &state) {
+static bool LoadNotesPage(HWND dialog, ClientNotesDialogState &state,
+    const std::function<bool()> &commitSelection) {
   if (state.pendingTransactionRecovery) return false;
   HideNotesFormat(dialog,state);
   // Keep the previous document on screen until the replacement is formatted
@@ -20443,6 +20553,7 @@ static bool LoadNotesPage(HWND dialog, ClientNotesDialogState &state) {
   // intermediate frames during add/delete and tab changes.
   const HWND previousEditor=state.attachedEditor;
   const uint64_t previousId=state.attachedPageId;
+  const bool previousLoadFailed=state.editorLoadFailed;
   if (previousEditor) SetWindowLongPtrW(previousEditor,GWLP_ID,0);
   state.attachedEditor=nullptr;state.attachedPageId=0;
   const bool retirePrevious=previousEditor && std::none_of(state.editors.begin(),state.editors.end(),
@@ -20476,21 +20587,13 @@ static bool LoadNotesPage(HWND dialog, ClientNotesDialogState &state) {
   }
   ShowWindow(GetDlgItem(dialog, IDC_NOTES_EMPTY), SW_HIDE);
   const auto id = state.pages[state.activePage].id;
-  auto found = state.editors.find(id);
-  if (found != state.editors.end()) {
-    state.attachedEditor = found->second;
-    state.attachedPageId=id;state.editorUse[id]=++state.editorUseCounter;
-    SetWindowLongPtrW(found->second, GWLP_ID, IDC_CLIENT_NOTES_TEXT);
-    LayoutClientNotes(dialog, GetDpiForWindow(dialog));
-    reveal(found->second);
-    state.editorLoadFailed=false;UpdateNotesToolbar(dialog, state);SetNotesStatus(dialog,state);SetFocus(found->second);return true;
-  }
-  HWND edit = GetDlgItem(dialog, IDC_CLIENT_NOTES_TEXT);
-  if (!edit) edit = CreateWindowExW(0, L"RICHEDIT50W", L"",
-      WS_CHILD | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
-      0,0,100,100,dialog,reinterpret_cast<HMENU>(IDC_CLIENT_NOTES_TEXT),g_hInst,nullptr);
-  auto restorePrevious=[&] {
-    if (state.attachedEditor) {state.editors.erase(id);state.editorLinks.erase(id);state.editorUse.erase(id);DestroyWindow(state.attachedEditor);}
+  const auto restorePrevious=[&](bool discardAttached, bool loadFailed) {
+    if (state.attachedEditor && state.attachedEditor!=previousEditor) {
+      if (discardAttached) {
+        state.editors.erase(id);state.editorLinks.erase(id);state.editorUse.erase(id);
+        DestroyWindow(state.attachedEditor);
+      } else SetWindowLongPtrW(state.attachedEditor,GWLP_ID,0);
+    }
     state.activePage=state.pages.size();
     for (size_t i=0;i<state.pages.size();++i) if (state.pages[i].id==previousId && state.pages[i].open && !state.pages[i].archived && !state.pages[i].deleted) {state.activePage=i;break;}
     state.attachedEditor=HasActiveNote(state) ? previousEditor : nullptr;
@@ -20503,14 +20606,36 @@ static bool LoadNotesPage(HWND dialog, ClientNotesDialogState &state) {
       if (retirePrevious && previousId) DestroyWindow(previousEditor);
     }
     state.loading=false;
-    state.editorLoadFailed=true;
-    if (!HasActiveNote(state)) SetDlgItemTextW(dialog,IDC_NOTES_EMPTY,L"This note could not be opened. Its saved content is kept. Select its tab to retry.");
+    state.editorLoadFailed=loadFailed || previousLoadFailed;
+    if (loadFailed && !HasActiveNote(state)) SetDlgItemTextW(dialog,IDC_NOTES_EMPTY,L"This note could not be opened. Its saved content is kept. Select its tab to retry.");
     ShowWindow(GetDlgItem(dialog,IDC_NOTES_EMPTY),HasActiveNote(state) ? SW_HIDE : SW_SHOW);
     UpdateNotesToolbar(dialog,state);SetNotesStatus(dialog,state);
   };
-  if (!edit) {restorePrevious();return false;}
+  const auto finishSelection=[&](HWND edit, bool newEditor) {
+    LayoutClientNotes(dialog, GetDpiForWindow(dialog));
+    if (commitSelection && !commitSelection()) {
+      restorePrevious(newEditor,false);
+      return false;
+    }
+    state.editorUse[id]=++state.editorUseCounter;
+    state.editorLoadFailed=false;
+    reveal(edit);
+    UpdateNotesToolbar(dialog,state);SetNotesStatus(dialog,state);SetFocus(edit);
+    return true;
+  };
+  auto found = state.editors.find(id);
+  if (found != state.editors.end()) {
+    state.attachedEditor=found->second;
+    state.attachedPageId=id;
+    SetWindowLongPtrW(found->second,GWLP_ID,IDC_CLIENT_NOTES_TEXT);
+    return finishSelection(found->second,false);
+  }
+  HWND edit = GetDlgItem(dialog, IDC_CLIENT_NOTES_TEXT);
+  if (!edit) edit = CreateWindowExW(0, L"RICHEDIT50W", L"",
+      WS_CHILD | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
+      0,0,100,100,dialog,reinterpret_cast<HMENU>(IDC_CLIENT_NOTES_TEXT),g_hInst,nullptr);
+  if (!edit) {restorePrevious(true,true);return false;}
   state.attachedEditor = edit; state.attachedPageId=id;state.editors[id] = edit;
-  state.editorUse[id]=++state.editorUseCounter;
   SetWindowLongPtrW(edit,GWL_STYLE,GetWindowLongPtrW(edit,GWL_STYLE)|WS_CLIPSIBLINGS);
   SetWindowTheme(edit, g_bThemeIsDark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
   ShowWindow(edit, SW_HIDE);
@@ -20550,7 +20675,7 @@ static bool LoadNotesPage(HWND dialog, ClientNotesDialogState &state) {
     NotesStream stream{page.rtf};
     // Also repair the spacing token in notebooks saved by earlier versions.
     if (!client_notes::PreserveEditorSpacing(stream.bytes)) {
-      restorePrevious();
+      restorePrevious(true,true);
       return false;
     }
     EDITSTREAM source{reinterpret_cast<DWORD_PTR>(&stream), 0, NotesStreamIn};
@@ -20565,7 +20690,7 @@ static bool LoadNotesPage(HWND dialog, ClientNotesDialogState &state) {
   if (ok) ok=NotesRestoreMappedLinks(edit,state,page);
   if (ok) ApplyNotesTextColors(edit);
   ok = ok && StreamClientNotesOut(edit, normalized);
-  if (!ok) {restorePrevious();return false;}
+  if (!ok) {restorePrevious(true,true);return false;}
   if (ok) {
     if (upgradedSpacing) {
       page.modified=client_notes::Now();
@@ -20596,12 +20721,9 @@ static bool LoadNotesPage(HWND dialog, ClientNotesDialogState &state) {
   SendMessageW(edit,EM_SETMODIFY,FALSE,0);
   state.formattingChanged=false;
   state.loading = false;
-  state.editorLoadFailed=false;
-  if (upgradedSpacing) SetTimer(dialog,1,750,nullptr);
-  LayoutClientNotes(dialog, GetDpiForWindow(dialog));
-  reveal(edit);
-  UpdateNotesToolbar(dialog, state); SetNotesStatus(dialog, state); SetFocus(edit);
-  return ok;
+  if (!finishSelection(edit,true)) return false;
+  if (upgradedSpacing && !commitSelection) SetTimer(dialog,1,750,nullptr);
+  return true;
 }
 
 static bool NotesRelocatePage(ClientNotesDialogState &state,size_t from,size_t to) {
@@ -20624,9 +20746,19 @@ static bool NotesCanReorderTab(const ClientNotesDialogState &state,int from,int 
 }
 static bool NotesReorderTab(HWND dialog,ClientNotesDialogState &state,int from,int to) {
   if (!NotesCanReorderTab(state,from,to) || !SaveClientNotesDraft(dialog,state,true)) return false;
-  if (!NotesRelocatePage(state,state.visiblePages[from],state.visiblePages[to])) return false;
+  const size_t source=state.visiblePages[from],destination=state.visiblePages[to];
+  const bool wasChanged=state.metadataChanged;
+  if (!NotesRelocatePage(state,source,destination)) return false;
+  if (!CommitClientNotesDraft(dialog,state)) {
+    NotesRelocatePage(state,destination,source);
+    state.metadataChanged=wasChanged;
+    MessageBoxW(dialog,client_notes::PersistenceFailure(
+        L"The tab order could not be saved. The existing order is kept. Try moving the tab again.").c_str(),
+        L"Client Notes",MB_OK|MB_ICONWARNING);
+    return false;
+  }
   RefreshNotesTabs(dialog,state);
-  return SaveClientNotesDraft(dialog,state,true);
+  return true;
 }
 static bool SaveNotesBeforeTabSwitch(HWND dialog, ClientNotesDialogState &state,
                                      bool changingNote = true) {
@@ -21005,7 +21137,8 @@ static INT_PTR CALLBACK ClientNotesDlgProc(HWND dialog, UINT message,
     SetWindowLongPtrW(dialog, DWLP_USER, lParam);
     if (!state)
       return FALSE;
-    state->wordWrap=GetPrivateProfileIntW(L"notes_editor",L"word_wrap",1,g_sConfigPath.c_str())!=0;
+    state->wordWrap = config_persistence::ReadIniBoolean(
+        g_sConfigPath, L"notes_editor", L"word_wrap", true);
     NotesFindInitialize(dialog,*state);
     const std::wstring title = L"Client Notes: " + state->clientName;
     SetWindowTextW(dialog, title.c_str());
@@ -21114,8 +21247,10 @@ static INT_PTR CALLBACK ClientNotesDlgProc(HWND dialog, UINT message,
       MessageBoxW(dialog, L"This saved note could not be opened safely. Its original text and link metadata are kept. Select its tab to retry, or use More > Export client notebook to keep an exact copy. You can close Notes without changing the saved notebook.",
                   L"Client Notes", MB_OK | MB_ICONWARNING);
     }
-    state->topmost=GetPrivateProfileIntW(L"notes_window",L"topmost",0,g_sConfigPath.c_str())!=0;
-    state->showProgress=GetPrivateProfileIntW(L"notes_window",L"progress",0,g_sConfigPath.c_str())!=0;
+    state->topmost = config_persistence::ReadIniBoolean(
+        g_sConfigPath, L"notes_window", L"topmost");
+    state->showProgress = config_persistence::ReadIniBoolean(
+        g_sConfigPath, L"notes_window", L"progress");
     if (state->topmost) SetWindowPos(dialog,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
     RestoreNotesWindowSize(dialog);
     LayoutClientNotes(dialog, GetDpiForWindow(dialog));
@@ -21708,10 +21843,12 @@ static void ShowClientNotes(const std::wstring &clientName) {
     NotesRememberClient(clientName);
     // CreateDialog must finish all theming, layout and editor initialization
     // before the first visible frame, including a remembered maximized state.
-    ShowWindow(g_hNotesWindow,GetPrivateProfileIntW(L"notes_window",L"maximized",0,g_sConfigPath.c_str())==1 ? SW_MAXIMIZE : SW_SHOW);
+    const bool maximized = config_persistence::ReadIniBoolean(
+        g_sConfigPath, L"notes_window", L"maximized");
+    ShowWindow(g_hNotesWindow, maximized ? SW_MAXIMIZE : SW_SHOW);
     SetForegroundWindow(g_hNotesWindow);
     NotesRecoverDrafts(g_hNotesWindow,*state);
-    if (!GetPrivateProfileIntW(L"notes_window",L"help_seen",0,g_sConfigPath.c_str()))
+    if (!config_persistence::ReadIniBoolean(g_sConfigPath, L"notes_window", L"help_seen"))
       PostMessageW(g_hNotesWindow,WM_COMMAND,IDC_NOTES_HELP,0);
   }
 }
@@ -25328,15 +25465,23 @@ static bool IsSafeIcoPayload(const BYTE *data, size_t size) {
 }
 
 static HICON LoadIconFromIcoBestDownscale(const fs::path &icoPath,
-                                          int pxDesired) {
+                                          int pxDesired,
+                                          bool *readUnavailable) {
   if (pxDesired <= 0)
     return nullptr;
 
+  const auto unavailable = [readUnavailable]() -> HICON {
+    if (readUnavailable)
+      *readUnavailable = true;
+    return nullptr;
+  };
   std::ifstream f(icoPath, std::ios::binary | std::ios::ate);
   if (!f)
-    return nullptr;
+    return unavailable();
 
   const std::streamsize sz = f.tellg();
+  if (sz < 0)
+    return unavailable();
   if (sz < static_cast<std::streamsize>(sizeof(ICONDIRHDR)) ||
       static_cast<unsigned long long>(sz) > kMaxImportedImageFileBytes)
     return nullptr;
@@ -25344,7 +25489,7 @@ static HICON LoadIconFromIcoBestDownscale(const fs::path &icoPath,
 
   std::vector<BYTE> buf((size_t)sz);
   if (!f.read((char *)buf.data(), sz))
-    return nullptr;
+    return unavailable();
 
   const auto *hdr = (const ICONDIRHDR *)buf.data();
   if (hdr->idReserved != 0 || hdr->idType != 1 || hdr->idCount == 0 ||
@@ -25792,16 +25937,7 @@ static HICON GetClientIconForUi(const std::wstring &clientName, int px) {
   std::lock_guard<std::mutex> cacheLock(g_iconCacheMutex);
   auto &cacheSet = g_iconCache[clientName];
   RefreshIconCacheSource(clientName, cacheSet, iconPath);
-  if (!cacheSet.sourceExists)
-    return nullptr;
-
-  const auto cached = cacheSet.byPx.find(px);
-  if (cached != cacheSet.byPx.end())
-    return cached->second;
-
-  HICON icon = LoadIconFromIcoBestDownscale(iconPath, px);
-  cacheSet.byPx[px] = icon;
-  return icon;
+  return GetCachedClientIconLocked(cacheSet, iconPath, px);
 }
 
 static RECT GetPinnedClientRowRect() {
@@ -25830,6 +25966,13 @@ static void BuildPinnedClientRects() {
                                     (hasOverflow ? gap : 0));
   const int itemW =
       visibleCount > 0 ? min(maxItemW, availableW / visibleCount) : 0;
+
+  // A temporarily collapsed row can be narrower than the overflow control.
+  // Do not expose hit targets or draw icons in adjacent launcher controls.
+  const int iconPx = ScaleByDpi(20, g_uiDpi);
+  if (itemW < ScaleByDpi(6, g_uiDpi) + iconPx ||
+      row.bottom - row.top < iconPx)
+    return;
 
   int x = row.left;
   for (int i = 0; i < visibleCount; ++i) {
@@ -25902,16 +26045,22 @@ static void DrawPinnedClients(HDC hdc) {
     HICON clientIcon = GetClientIconForUi(g_pinnedClients[i], iconPx);
     if (!clientIcon)
       clientIcon = LoadIconW(g_hInst, MAKEINTRESOURCEW(IDI_CTSPACES));
-    if (clientIcon)
+    if (clientIcon &&
+        !DrawIconEx(hdc, iconX, iconY, clientIcon, iconPx, iconPx, 0, nullptr,
+                    DI_NORMAL)) {
+      // A transient draw failure can leave this pin blank indefinitely when
+      // later hover repaints are clipped to unrelated pins. Retry only once.
       DrawIconEx(hdc, iconX, iconY, clientIcon, iconPx, iconPx, 0, nullptr,
                  DI_NORMAL);
+    }
 
     RECT textRect{iconX + iconPx + ScaleByDpi(8, g_uiDpi), itemRect.top,
                   itemRect.right - sidePad, itemRect.bottom};
     SetTextColor(hdc, g_themeColors.crWindowText);
-    DrawTextW(hdc, g_pinnedClients[i].c_str(), -1, &textRect,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS |
-                  DT_NOPREFIX);
+    if (!IsRectEmpty(&textRect))
+      DrawTextW(hdc, g_pinnedClients[i].c_str(), -1, &textRect,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS |
+                    DT_NOPREFIX);
 
   }
 

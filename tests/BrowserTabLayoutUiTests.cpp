@@ -5,12 +5,16 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <stdexcept>
+#include <string_view>
+#include <vector>
 #include "RetainedFixture.h"
 #include "../ProgressUI.h"
 
@@ -36,9 +40,33 @@ static BOOL WINAPI NoCursor(LPPOINT p){if(p)*p={};return FALSE;}
 static HWND WINAPI NoCapture(HWND){++tabLayoutPresentationRequests;return nullptr;}
 static BOOL WINAPI NoRelease(){++tabLayoutPresentationRequests;return FALSE;}
 static BOOL WINAPI NoTray(DWORD,PNOTIFYICONDATAW){++external;return FALSE;}
-// Whole-client deletion also checks managed desktop shortcuts. Refuse known
-// folder discovery so this private fixture cannot even inspect a real desktop.
-static HRESULT WINAPI NoKnownFolder(REFKNOWNFOLDERID,DWORD,HANDLE,PWSTR*path){if(path)*path=nullptr;return E_ACCESSDENIED;}
+// Route browser discovery to private fixtures while denying all other folder
+// lookup, including discovery of the real Desktop during whole-client deletion.
+static std::filesystem::path browserDiscoveryRoot;
+static HRESULT WINAPI FixtureKnownFolder(REFKNOWNFOLDERID folder, DWORD,
+                                         HANDLE, PWSTR *path) {
+  if (!path)
+    return E_POINTER;
+  *path = nullptr;
+  if (browserDiscoveryRoot.empty())
+    return E_ACCESSDENIED;
+  const wchar_t *leaf = nullptr;
+  if (IsEqualGUID(folder, FOLDERID_ProgramFilesX86))
+    leaf = L"x86";
+  else if (IsEqualGUID(folder, FOLDERID_ProgramFiles))
+    leaf = L"native";
+  else if (IsEqualGUID(folder, FOLDERID_LocalAppData))
+    leaf = L"user";
+  if (!leaf)
+    return E_ACCESSDENIED;
+  const std::wstring folderPath = (browserDiscoveryRoot / leaf).wstring();
+  const size_t length = folderPath.size() + 1;
+  *path = static_cast<PWSTR>(CoTaskMemAlloc(length * sizeof(wchar_t)));
+  if (!*path)
+    return E_OUTOFMEMORY;
+  std::copy_n(folderPath.c_str(), length, *path);
+  return S_OK;
+}
 static BOOL WINAPI NoBeep(UINT){return FALSE;}
 static HANDLE WINAPI NoOpenProcess(DWORD,BOOL,DWORD){++external;SetLastError(ERROR_ACCESS_DENIED);return nullptr;}
 static BOOL WINAPI NoTerminate(HANDLE,UINT){++external;return FALSE;}
@@ -70,7 +98,7 @@ static UINT WINAPI FixturePopup(HMENU,UINT,int,int,HWND,LPTPMPARAMS);
 #define SetCapture NoCapture
 #define ReleaseCapture NoRelease
 #define Shell_NotifyIconW NoTray
-#define SHGetKnownFolderPath NoKnownFolder
+#define SHGetKnownFolderPath FixtureKnownFolder
 #define MessageBeep NoBeep
 #define OpenProcess NoOpenProcess
 #define TerminateProcess NoTerminate
@@ -105,6 +133,107 @@ static void Check(bool value,const char*label){++checks;if(!value)++failures;std
 static void Require(bool value,const char*label){if(!value)throw std::runtime_error(label);}
 static void Put(const fs::path&path,const std::string&bytes){fs::create_directories(path.parent_path());std::ofstream out(path,std::ios::binary|std::ios::trunc);out.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));Require(static_cast<bool>(out),"Private fixture write failed");}
 static std::string Read(const fs::path&path){std::ifstream in(path,std::ios::binary);Require(static_cast<bool>(in),"Private fixture read failed");return {std::istreambuf_iterator<char>(in),{}};}
+
+static void BrowserDiscoveryCase(unsigned index) {
+  struct Install {
+    BrowserKind browser;
+    const wchar_t *path;
+    bool directory = false;
+  };
+  struct Case {
+    const char *label;
+    const char *saved;
+    std::vector<Install> installs;
+    std::optional<size_t> selected;
+    bool firefoxReturns = false;
+  };
+  constexpr Install edge{BrowserKind::Edge, L"x86/Microsoft/Edge/Application/msedge.exe"};
+  constexpr Install chromeX86{BrowserKind::Chrome, L"x86/Google/Chrome/Application/chrome.exe"};
+  constexpr Install chromeNative{BrowserKind::Chrome, L"native/Google/Chrome/Application/chrome.exe"};
+  constexpr Install chromeUser{BrowserKind::Chrome, L"user/Google/Chrome/Application/chrome.exe"};
+  constexpr Install brave{BrowserKind::Brave, L"native/BraveSoftware/Brave-Browser/Application/brave.exe"};
+  constexpr Install firefox{BrowserKind::Firefox, L"native/Mozilla Firefox/firefox.exe"};
+  constexpr Install firefoxUser{BrowserKind::Firefox, L"user/Mozilla Firefox/firefox.exe"};
+  const Case cases[] = {
+      {"Saved Brave is absent and startup selects installed Edge", "brave", {edge}, 0},
+      {"Fresh startup can select Chrome from Program Files (x86)", nullptr, {chromeX86}, 0},
+      {"Fresh startup can select a per-user Firefox install", nullptr, {firefoxUser}, 0},
+      {"Fresh startup can select Brave from native Program Files", nullptr, {brave}, 0},
+      {"An unavailable saved browser falls back to Edge before other installed browsers",
+       "firefox", {brave, chromeNative, edge}, 2},
+      {"An available saved Firefox choice takes precedence over Edge", "firefox", {edge, firefox}, 1},
+      {"A malformed saved browser falls back to Brave before Firefox", "unknown", {firefox, brave}, 1},
+      {"No supported executable is reported unavailable even with a saved browser", "firefox", {}, std::nullopt},
+      {"Chrome fallback keeps its native Program Files executable ahead of its per-user copy",
+       "edge", {chromeUser, chromeNative, firefox}, 1},
+      {"An executable-named Edge directory is ignored in favor of a real Firefox path",
+       "edge", {{edge.browser, edge.path, true}, firefox}, 1},
+      {"An absent saved Firefox preference survives falling back to Chrome", "firefox", {chromeUser}, 0, true},
+  };
+  const Case &test = cases[index];
+  ++scenarios;
+  const auto root = fixture / L"discovery" / std::to_wstring(index);
+  g_sConfigPath = root / L"config.ini";
+  std::string configBytes;
+  if (test.saved) {
+    configBytes = std::string("[user]\r\nbrowser=") + test.saved + "\r\nkeep_me=opaque\r\n";
+    Put(g_sConfigPath, configBytes);
+  }
+  for (const auto &install : test.installs) {
+    if (install.directory)
+      fs::create_directories(root / install.path);
+    else
+      Put(root / install.path, "PRIVATE DISCOVERY SENTINEL - NOT EXECUTABLE");
+  }
+
+  const auto discover = [&] {
+    // Recreate fresh process state before calling the production startup path.
+    g_sEdgePath.clear();
+    g_sChromePath.clear();
+    g_sBravePath.clear();
+    g_sFirefoxPath.clear();
+    g_selectedBrowser = BrowserKind::Edge;
+    LoadBrowserPreference();
+    browserDiscoveryRoot = root;
+    const bool found = FindBrowsers();
+    browserDiscoveryRoot.clear();
+    return found;
+  };
+  const bool found = discover();
+  bool selected = !found;
+  if (test.selected) {
+    const auto &expected = test.installs[*test.selected];
+    selected = found && g_selectedBrowser == expected.browser &&
+               GetBrowserExecutable(g_selectedBrowser) == root / expected.path;
+    std::wcout << L"BROWSER_DISCOVERY selected=" << GetBrowserId(g_selectedBrowser)
+               << L" expected=" << GetBrowserId(expected.browser) << L'\n';
+  }
+  Check(selected, test.label);
+  if (test.firefoxReturns) {
+    Put(root / firefox.path, "PRIVATE REINSTALLED FIREFOX SENTINEL");
+    const bool foundAgain = discover();
+    Check(foundAgain && g_selectedBrowser == firefox.browser &&
+              GetBrowserExecutable(g_selectedBrowser) == root / firefox.path,
+          "Firefox becomes selected again when its installation returns on a later startup");
+  }
+  Check(test.saved ? Read(g_sConfigPath) == configBytes : !fs::exists(g_sConfigPath),
+        "Discovery leaves all saved preference bytes unchanged and does not create a missing INI");
+  Check(processRequests == 0 && external == 0 && tabLayoutPresentationRequests == 0 && clipboard == 0,
+        "Browser discovery never launches or presents any external application or reads the clipboard");
+}
+
+static unsigned BrowserDiscoveryRound(std::wstring_view argument) {
+  constexpr std::wstring_view prefix = L"--browser-discovery-round-";
+  if (!argument.starts_with(prefix))
+    throw std::runtime_error("Unknown browser-discovery fixture argument");
+  argument.remove_prefix(prefix.size());
+  if (argument == L"10")
+    return 10;
+  if (argument.size() == 1 && argument.front() >= L'1' && argument.front() <= L'9')
+    return static_cast<unsigned>(argument.front() - L'0');
+  throw std::runtime_error("Browser-discovery round must be from 1 to 10");
+}
+
 using Tree=std::map<fs::path,std::string>;
 static Tree Snapshot(const fs::path&root){Tree result;for(const auto&item:fs::recursive_directory_iterator(root))if(item.is_regular_file())result.emplace(fs::relative(item.path(),root),Read(item.path()));return result;}
 static fs::path Client(const wchar_t*name=L"Alpha"){return g_sDataDir/L"Sites"/name;}
@@ -233,10 +362,18 @@ static void SidecarSafetyCases(){
  Check(deleted&&!fs::exists(Client())&&Snapshot(Client(L"Beta"))==beta,"Actual DeleteEntireClient removes only explicitly targeted private client with sidecar, all browser slots and Notes; other client remains byte-exact");
 }
 static void CALLBACK Observe(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LONG,DWORD,DWORD){DWORD pid=0;if(!window||!GetWindowThreadProcessId(window,&pid)||pid!=GetCurrentProcessId())return;if(event==EVENT_OBJECT_SHOW&&object==OBJID_WINDOW)++actualShows;if(event==EVENT_OBJECT_FOCUS)++actualFocus;if(event==EVENT_SYSTEM_FOREGROUND)++actualForeground;}
-int wmain(){std::vector<HWINEVENTHOOK>hooks;try{
+int wmain(int argc,wchar_t **argv){std::vector<HWINEVENTHOOK>hooks;try{
  std::cout<<std::unitbuf;
+ fixture=retained_fixture::CreateRoot(fs::current_path()/L"build"/L"qa-tlui",L"u");std::wcout<<L"PRIVATE_FIXTURE "<<fixture.wstring()<<L'\n';
+ if (argc == 2) {
+   const std::wstring_view argument = argv[1];
+   BrowserDiscoveryCase(argument == L"--browser-discovery-repro" ? 0 : BrowserDiscoveryRound(argument));
+   std::cout << "Browser discovery: " << checks << " checks, " << failures << " failures.\n";
+   return failures ? 1 : 0;
+ }
+ Require(argc == 1,"Expected no arguments or a browser-discovery case");
  for(DWORD event:{EVENT_SYSTEM_FOREGROUND,EVENT_OBJECT_SHOW,EVENT_OBJECT_FOCUS}){auto hook=SetWinEventHook(event,event,nullptr,Observe,GetCurrentProcessId(),0,WINEVENT_OUTOFCONTEXT);Require(hook!=nullptr,"Native background-event audit unavailable");hooks.push_back(hook);}
- g_hInst=GetModuleHandleW(nullptr);g_bQaInstance=true;g_sExeDir=GetCurrentExecutablePath().parent_path();fixture=retained_fixture::CreateRoot(fs::current_path()/L"build"/L"qa-tlui",L"u");std::wcout<<L"PRIVATE_FIXTURE "<<fixture.wstring()<<L'\n';
+ g_hInst=GetModuleHandleW(nullptr);g_bQaInstance=true;g_sExeDir=GetCurrentExecutablePath().parent_path();
  INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES|ICC_TAB_CLASSES};Require(InitCommonControlsEx(&controls)!=FALSE,"Common controls unavailable");Gdiplus::GdiplusStartupInput graphics;Require(Gdiplus::GdiplusStartup(&g_gdiplusToken,&graphics,nullptr)==Gdiplus::Ok,"GDI+ unavailable");
  g_hGui=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Hidden tab layout QA",WS_OVERLAPPED|WS_CLIPCHILDREN,0,0,600,234,nullptr,nullptr,g_hInst,nullptr);Owned(g_hGui);
  const auto child=[&](const wchar_t*kind,DWORD style){HWND result=CreateWindowExW(WS_EX_NOACTIVATE,kind,L"",WS_CHILD|style,0,0,100,24,g_hGui,nullptr,g_hInst,nullptr);Owned(result);return result;};

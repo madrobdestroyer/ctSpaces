@@ -253,6 +253,8 @@ static void R4CreationOwnershipCase(unsigned mode) {
   if(mode!=6 && mode!=9)OtherIntact();
 }
 
+#include "ClientCreationPathCases.inl"
+
 int wmain(int argc,wchar_t** argv) {
   fixture=fs::current_path()/L"build"/(L"r4c-"+std::to_wstring(GetCurrentProcessId())+
       L"-"+std::to_wstring(GetTickCount64()));
@@ -261,9 +263,15 @@ int wmain(int argc,wchar_t** argv) {
     g_bQaInstance=true;g_sExeDir=GetCurrentExecutablePath().parent_path();
     g_hGui=CreateWindowExW(0,L"STATIC",L"Creation ownership message-only fixture",0,
         0,0,1,1,HWND_MESSAGE,nullptr,g_hInst,nullptr);
-    const unsigned mode=argc==2?static_cast<unsigned>(_wtoi(argv[1])):0;
-    Check(mode<10,"Select one explicit disposable creation boundary");
-    R4CreationOwnershipCase(mode);
+    if (argc==3 && std::wstring_view(argv[1])==L"--profile-path-edge") {
+      const unsigned round=static_cast<unsigned>(_wtoi(argv[2]));
+      Check(round>=1 && round<=10 && std::to_wstring(round)==argv[2],"Select a profile creation path case");
+      ProfileCreationPathCase(round);
+    } else {
+      const unsigned mode=argc==2?static_cast<unsigned>(_wtoi(argv[1])):0;
+      Check(argc<=2 && mode<10,"Select one explicit disposable creation boundary");
+      R4CreationOwnershipCase(mode);
+    }
     Check(deniedLaunchCalls==0 && deniedPresentationCalls==0 && !IsWindowVisible(g_hGui),
           "Focused native case requests no launch, focus or presentation and stays invisible");
     DestroyWindow(g_hGui);g_hGui=nullptr;CoUninitialize();

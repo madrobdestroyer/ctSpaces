@@ -27,6 +27,12 @@ using IniStageMutation = std::function<bool(
 ConfigFileState InspectConfigFile(const std::filesystem::path &configPath,
                                   unsigned long *windowsError = nullptr);
 
+// Read a saved 0/1 flag, including legacy zero padding. Missing, truncated
+// and malformed values return the caller's normal default.
+bool ReadIniBoolean(const std::filesystem::path &configPath,
+                    const wchar_t *section, const wchar_t *key,
+                    bool fallback = false);
+
 // The staged file is normalized to UTF-16LE with a byte-order mark before the
 // callback runs, allowing the Windows wide-character profile APIs to preserve
 // every valid client name. BOM-marked UTF-8 is decoded strictly as UTF-8;
@@ -54,6 +60,10 @@ bool MutateRawFileAtomically(const std::filesystem::path &path,
                              size_t maximumBytes, bool allowCreate,
                              std::wstring *errorDetails = nullptr);
 
+// Rejects the entire batch before staging if a field contains a line break,
+// embedded NUL or incomplete UTF-16 character. Names cannot be empty or
+// padded. A key containing '=' or starting with ';' or '[' cannot be used.
+// Empty values remain distinct from deletion (a missing value).
 bool ApplyIniMutationsAtomically(
     const std::filesystem::path &configPath,
     const std::vector<IniMutation> &mutations,
@@ -76,6 +86,7 @@ enum class DirectChildDirectoryState {
   Indeterminate,
 };
 
+// Resolve disk casing, but reject aliases of another client directory.
 DirectChildDirectoryState ProbeDirectChildDirectory(
     const std::filesystem::path &parentPath, const std::wstring &childName,
     std::wstring &resolvedName, unsigned long *windowsError = nullptr);

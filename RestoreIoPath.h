@@ -6,7 +6,7 @@
 #include <system_error>
 #include <utility>
 
-// Restore-only Win32 I/O spelling. Keep this temporary spelling out of archive
+// Extended Win32 I/O spelling. Keep this temporary spelling out of archive
 // keys, owned object paths, relative inventories and final client path budgets.
 namespace CtRestoreIo {
 inline std::filesystem::path Path(const std::filesystem::path &path) {

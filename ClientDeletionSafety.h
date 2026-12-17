@@ -1,4 +1,5 @@
 #pragma once
+#include "RestoreIoPath.h"
 #include <windows.h>
 #include <algorithm>
 #include <cstring>
@@ -47,6 +48,19 @@ class BoundTree {
   static bool SamePath(const fs::path &a, const fs::path &b) {
     return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
   }
+  static fs::path NativePath(const fs::path &path) {
+    return path.native().size() < MAX_PATH ? path : CtRestoreIo::Path(path);
+  }
+  template <typename Visit> bool VisitContents(Visit visit) const {
+    // Extend only the enumeration's I/O path. Captured names and relative
+    // paths still use the original, ordinary namespace.
+    const auto nativeRoot = CtRestoreIo::Path(root_);
+    for (const auto &item : fs::recursive_directory_iterator(nativeRoot)) {
+      if (!visit(root_ / item.path().lexically_relative(nativeRoot)))
+        return false;
+    }
+    return true;
+  }
   static bool SameObject(const BY_HANDLE_FILE_INFORMATION &a,
                          const BY_HANDLE_FILE_INFORMATION &b) {
     return a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
@@ -80,7 +94,8 @@ class BoundTree {
   }
   bool CaptureEntry(const fs::path &path, bool directory, std::wstring &error,
                     bool directoryDeleteAccess = true) {
-    HANDLE handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES | (directory ? FILE_LIST_DIRECTORY : 0) | (directory && directoryDeleteAccess ? DELETE : 0),
+    const auto nativePath = NativePath(path);
+    HANDLE handle = CreateFileW(nativePath.c_str(), FILE_READ_ATTRIBUTES | (directory ? FILE_LIST_DIRECTORY : 0) | (directory && directoryDeleteAccess ? DELETE : 0),
         FILE_SHARE_READ | FILE_SHARE_WRITE | (directory ? 0 : FILE_SHARE_DELETE),
         nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,nullptr);
     if (handle == INVALID_HANDLE_VALUE) return Fail(error,L"A client object could not be pinned",path);
@@ -171,12 +186,13 @@ public:
     if(!UpgradeRoot(error)) return false;
     namespaceOnly_=false;
     try {
-      for (const auto &item:fs::recursive_directory_iterator(root_)) {
-        const DWORD attributes=GetFileAttributesW(item.path().c_str());
+      if (!VisitContents([&](const fs::path &path) {
+        const auto nativePath = NativePath(path);
+        const DWORD attributes = GetFileAttributesW(nativePath.c_str());
         if(attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
-          return Fail(error,L"A client tree entry is unsafe",item.path());
-        if(!CaptureEntry(item.path(),(attributes & FILE_ATTRIBUTE_DIRECTORY) != 0,error)) return false;
-      }
+          return Fail(error,L"A client tree entry is unsafe",path);
+        return CaptureEntry(path, (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0, error);
+      })) return false;
     } catch(const std::exception &) { return Fail(error,L"The client tree changed during capture",root_); }
     return Verify(error);
   }
@@ -228,7 +244,8 @@ public:
       Entry *entry=Find(relative);
       if(!entry || entry->removed) return Fail(error,L"A new client object appeared after confirmation",path,ERROR_FILE_INVALID);
       const bool directory=(entry->identity.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-      HANDLE file=CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,
+      const auto nativePath = NativePath(path);
+      HANDLE file=CreateFileW(nativePath.c_str(),FILE_READ_ATTRIBUTES,
           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,nullptr);
       if(file == INVALID_HANDLE_VALUE) return Fail(error,L"A captured client object disappeared or became locked",path);
@@ -240,7 +257,7 @@ public:
     };
     if(!check(root_)) return false;
     if(namespaceOnly_) return true;
-    try { for(const auto &item:fs::recursive_directory_iterator(root_)) if(!check(item.path())) return false; }
+    try { if (!VisitContents(check)) return false; }
     catch(const std::exception &) { return Fail(error,L"The client tree changed during verification",root_); }
     if(observed != static_cast<size_t>(std::count_if(entries_.begin(),entries_.end(),[](const Entry &entry){return !entry.removed;})))
       return Fail(error,L"A captured client object is missing",root_,ERROR_FILE_INVALID);
@@ -254,7 +271,8 @@ public:
     // Keep the final metadata check and disposition in one interval that
     // excludes writers. Otherwise an external edit can land after SameFile
     // succeeds and be erased by the following disposition call.
-    HANDLE handle=directory && !reopenDirectory ? entry->directory : CreateFileW(path.c_str(),DELETE | FILE_READ_ATTRIBUTES,
+    const auto nativePath = NativePath(path);
+    HANDLE handle=directory && !reopenDirectory ? entry->directory : CreateFileW(nativePath.c_str(),DELETE | FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ,nullptr,OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,nullptr);
     if(handle == INVALID_HANDLE_VALUE) return Fail(error,L"A captured client object could not be opened for deletion",path);

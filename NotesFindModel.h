@@ -31,7 +31,9 @@ inline Match Navigate(HWND edit,const std::wstring &query,const Options &options
  Match result;const LONG length=Length(edit);const LONG first=(std::clamp)(previous?selected.cpMin:selected.cpMax,0L,length);
  result.found=Search(edit,query,options,first,previous?0:length,!previous,result.range);
  if(!result.found&&options.wrap&&first!=(previous?length:0)){
-  result.found=Search(edit,query,options,previous?length:0,first,!previous,result.range);result.wrapped=result.found;
+  // The caret can split the only match. The first pass already exhausted
+  // the requested direction, so let the wrapped match span that boundary.
+  result.found=Search(edit,query,options,previous?length:0,previous?0:length,!previous,result.range);result.wrapped=result.found;
  }
  return result;
 }
@@ -68,9 +70,11 @@ inline Replacement Replace(HWND edit,const std::wstring &query,const std::wstrin
    foundMatch=true;
    if(RangeText(edit,range)!=replacement)matches.push_back(range);
   };
-  const auto scan=[&](LONG first,LONG last){
+  const auto scan=[&](LONG first,LONG stopBefore){
    CHARRANGE next{};
-   while(first<last&&Search(edit,query,options,first,last,true,next)){
+   // Bound the start, not the end, of a wrapped match. A match starting
+   // before the caret can extend past it.
+   while(first<stopBefore&&Search(edit,query,options,first,originalLength,true,next)&&next.cpMin<stopBefore){
     keepChanged(next);
     if(!all&&!matches.empty())break;
     first=next.cpMax;

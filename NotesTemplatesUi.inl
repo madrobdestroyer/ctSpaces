@@ -11,11 +11,12 @@ static void NotesTemplateKeepLinkContext(NotesTemplates &library,ClientNotesDial
 }
 static void NotesTemplateEditorState(HWND dialog,NotesTemplates &library) {
   SetDlgItemTextW(dialog,IDC_NOTES_TEMPLATE_SAVE_STATE,
+      !library.editorValid ? L"Could not load this entry. Select it again to retry." :
       library.snippets ? (library.dirty ? L"Unsaved snippet changes" : library.draft.id ? L"Saved snippet - inserted copies stay unchanged" : L"New snippet - write here, then save or insert it") :
       library.dirty ? L"Unsaved template changes" : library.draft.id ? L"Saved template - edits do not change existing notes" : L"New template - write here, then save or use it");
   EnableWindow(GetDlgItem(dialog,IDC_NOTES_RESTORE),library.editorValid && (library.dirty || !library.draft.id));
   EnableWindow(GetDlgItem(dialog,IDC_NOTES_TEMPLATE_USE),library.editorValid && (!library.snippets || HasActiveNote(*library.workspace)));
-  EnableWindow(GetDlgItem(dialog,IDC_NOTES_DELETE),library.draft.id!=0);
+  EnableWindow(GetDlgItem(dialog,IDC_NOTES_DELETE),library.editorValid && library.draft.id!=0);
 }
 static std::wstring NotesNewTemplateName(const NotesTemplates &library,const std::wstring &base) {
   std::wstring name=base;
@@ -41,7 +42,7 @@ static bool NotesTemplateEditorLoad(HWND dialog,NotesTemplates &library,client_n
   HWND edit=GetDlgItem(dialog,IDC_NOTES_PREVIEW);
   library.loading=true;
   SendMessageW(edit,WM_SETREDRAW,FALSE,0);
-  const auto prior=library.draft;
+  library.editorValid=false;
   library.draft=std::move(page);
   SetDlgItemTextW(dialog,IDC_NOTES_TEMPLATE_NAME,library.draft.name.c_str());
   SetDlgItemTextW(dialog,IDC_NOTES_TEMPLATE_HINT,library.draft.ticket.c_str());
@@ -66,12 +67,18 @@ static bool NotesTemplateEditorLoad(HWND dialog,NotesTemplates &library,client_n
   SendMessageW(edit,WM_SETREDRAW,TRUE,0);
   InvalidateRect(edit,nullptr,FALSE);
   library.loading=false; library.dirty=false;library.editorValid=!data.dwError && linksOk;
+  for (int control : {IDC_NOTES_PREVIEW,IDC_NOTES_TEMPLATE_NAME,IDC_NOTES_TEMPLATE_HINT,
+                      IDC_NOTES_STYLE,IDC_NOTES_BOLD,IDC_NOTES_ITALIC,IDC_NOTES_UNDERLINE,IDC_NOTES_BULLETS})
+    EnableWindow(GetDlgItem(dialog,control),library.editorValid);
+  // The controls already display the requested entry. Never put the previous
+  // entry's ID behind them, even if RichEdit only loaded part of the text.
+  // Clearing the list selection also lets a fresh click retry the same row.
+  if (!library.editorValid) library.draft={};
   SendDlgItemMessageW(dialog,IDC_NOTES_STYLE,CB_SETCURSEL,0,0);
   NotesTemplateEditorFill(dialog,library); NotesTemplateEditorState(dialog,library);
-  if (data.dwError || !linksOk) {
-    library.draft=prior;
-    MessageBoxW(dialog,L"This template could not be loaded completely. Close this window and reopen the library before saving.",L"Templates",MB_OK|MB_ICONWARNING);
-    EnableWindow(GetDlgItem(dialog,IDC_NOTES_RESTORE),FALSE); EnableWindow(GetDlgItem(dialog,IDC_NOTES_TEMPLATE_USE),FALSE);
+  if (!library.editorValid) {
+    MessageBoxW(dialog,L"This entry could not be loaded completely. Select it again to retry.",
+                library.snippets ? L"Snippets" : L"Templates",MB_OK|MB_ICONWARNING);
     return false;
   }
   return true;
@@ -132,6 +139,7 @@ static bool NotesTemplateEditorSave(HWND dialog,NotesTemplates &library) {
   NotesTemplateEditorFill(dialog,library);NotesTemplateEditorState(dialog,library);return true;
 }
 static bool NotesTemplateEditorLeave(HWND dialog,NotesTemplates &library) {
+  if (!library.editorValid) return true;
   library.dirty=library.dirty || SendDlgItemMessageW(dialog,IDC_NOTES_PREVIEW,EM_GETMODIFY,0,0)!=0;
   if (!library.dirty) return true;
   const int answer=MessageBoxW(dialog,L"Save your changes before continuing?\n\nYes saves this reusable entry. No discards these edits. Cancel keeps the editor open.",library.snippets ? L"Unsaved snippet changes" : L"Unsaved template changes",MB_YESNOCANCEL|MB_ICONQUESTION);
@@ -271,8 +279,9 @@ static INT_PTR CALLBACK NotesTemplateEditorProc(HWND dialog,UINT message,WPARAM 
       page=library->snippets ? NotesSnippetFromSelection(library->owner,library->workspace->pages[library->workspace->activePage]) : NotesTemplateFromPage(library->workspace->pages[library->workspace->activePage]);
       page.id=0;page.name=NotesNewTemplateName(*library,page.name);
     }
-    NotesTemplateEditorLoad(dialog,*library,std::move(page));
-    if (library->startFromNote) {library->dirty=true;NotesTemplateEditorState(dialog,*library);}
+    if (NotesTemplateEditorLoad(dialog,*library,std::move(page)) && library->startFromNote) {
+      library->dirty=true;NotesTemplateEditorState(dialog,*library);
+    }
     SetFocus(GetDlgItem(dialog,IDC_NOTES_RESULTS));return FALSE;
   }
   if (message==WM_ERASEBKGND) return TRUE;
@@ -298,6 +307,9 @@ static INT_PTR CALLBACK NotesTemplateEditorProc(HWND dialog,UINT message,WPARAM 
   }
   if (message!=WM_COMMAND) return FALSE;
   const UINT id=LOWORD(wParam),notice=HIWORD(wParam);HWND edit=GetDlgItem(dialog,IDC_NOTES_PREVIEW);
+  if (library->loading) return TRUE;
+  if (!library->editorValid && id!=IDC_NOTES_ARCHIVE && id!=IDC_NOTES_SAVE_TEMPLATE &&
+      !(id==IDC_NOTES_RESULTS && notice==LBN_SELCHANGE)) return TRUE;
   if ((id==IDC_NOTES_PREVIEW || id==IDC_NOTES_TEMPLATE_NAME || id==IDC_NOTES_TEMPLATE_HINT) && notice==EN_CHANGE) {
     if (!library->loading) {library->dirty=true;NotesTemplateEditorState(dialog,*library);}return TRUE;
   }
@@ -316,7 +328,8 @@ static INT_PTR CALLBACK NotesTemplateEditorProc(HWND dialog,UINT message,WPARAM 
     auto page=id==IDC_NOTES_SAVE_TEMPLATE ? (library->snippets ? NotesSnippetFromSelection(library->owner,library->workspace->pages[library->workspace->activePage]) : NotesTemplateFromPage(library->workspace->pages[library->workspace->activePage])) : client_notes::NotePage{library->snippets ? L"Untitled snippet" : L"Untitled template",true,NotesPlainRtf(L""),{}};
     if (page.rich && page.rtf.empty()) {MessageBoxW(dialog,L"The selected text could not be captured safely. Select a smaller block and try again.",L"Reusable content",MB_OK|MB_ICONWARNING);return TRUE;}
     page.id=0;page.name=NotesNewTemplateName(*library,page.name);
-    NotesTemplateEditorLoad(dialog,*library,std::move(page));library->dirty=true;NotesTemplateEditorState(dialog,*library);
+    if (!NotesTemplateEditorLoad(dialog,*library,std::move(page))) return TRUE;
+    library->dirty=true;NotesTemplateEditorState(dialog,*library);
     SetFocus(id==IDC_NOTES_SAVE_TEMPLATE ? GetDlgItem(dialog,IDC_NOTES_TEMPLATE_NAME) : edit);return TRUE;
   }
   if (id==IDC_NOTES_TEMPLATE_USE || id==IDOK || (id==IDC_NOTES_RESULTS && notice==LBN_DBLCLK)) {

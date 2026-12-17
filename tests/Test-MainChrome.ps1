@@ -9,4 +9,8 @@ try{
     $arguments=@();if($CaptureDirectory){$arguments+=([IO.Path]::GetFullPath($CaptureDirectory))}
     & (Join-Path $root 'build\tests\MainChrome\x64\Release\MainChromeTests.exe') @arguments
     if($LASTEXITCODE-ne 0){throw 'Main chrome regression checks failed.'}
+    foreach ($edge in 1..10) {
+        & (Join-Path $root 'build\tests\MainChrome\x64\Release\MainChromeTests.exe') --pinned-icon-edge $edge
+        if ($LASTEXITCODE -ne 0) {throw "Pinned icon regression $edge failed."}
+    }
 }finally{Pop-Location}

@@ -266,49 +266,122 @@ static bool NotesSelectAvailable(HWND dialog,ClientNotesDialogState &state) {
 static bool NotesOpenSavedPage(HWND dialog,ClientNotesDialogState &state,size_t index) {
   if (index>=state.pages.size() || state.pages[index].deleted || state.pages[index].archived ||
       state.baselines.size()!=state.pages.size() || !SaveClientNotesDraft(dialog,state,true)) return false;
+  const uint64_t target=state.pages[index].id;
+  if (index==state.activePage && NotesEditorMatchesActive(state)) {
+    std::erase(state.closedPages,target);
+    return NotesSelectAvailable(dialog,state);
+  }
   // Reopening is a new tab insertion. Keep an already-open tab in its current
   // position; closed notes append within the existing pinned/unpinned grouping.
-  const size_t previousIndex=index;
-  const bool wasOpen=state.pages[index].open,wasChanged=state.metadataChanged;
-  const uint64_t previousActive=state.attachedPageId,target=state.pages[index].id;
-  if (!wasOpen) {
-    state.pages[index].open=true;
+  const size_t previousIndex=index,previousActive=state.activePage;
+  const bool wasChanged=state.metadataChanged;
+  auto previousPage=state.pages[index];
+  auto previousBaseline=state.baselines[index];
+  std::vector<bool> previousActiveFlags;
+  previousActiveFlags.reserve(state.pages.size());
+  for (const auto &page:state.pages) previousActiveFlags.push_back(page.active);
+  if (!previousPage.open) {
     if (!NotesRelocatePage(state,index,state.pages.size()-1)) return false;
     index=state.pages.size()-1;
   }
+  state.pages[index].open=true;
   state.activePage=index;state.metadataChanged=true;
-  if (!NotesSelectAvailable(dialog,state)) {
-    if (!wasOpen) {
-      const auto moved=std::find_if(state.pages.begin(),state.pages.end(),[&](const auto &p){return p.id==target;});
-      const size_t current=static_cast<size_t>(moved-state.pages.begin());
-      state.pages[current].open=false;NotesRelocatePage(state,current,previousIndex);
-    }
-    state.activePage=state.pages.size();
-    for (size_t i=0;i<state.pages.size();++i) if(state.pages[i].id==previousActive) {state.activePage=i;break;}
-    state.metadataChanged=wasChanged;RefreshNotesTabs(dialog,state);return false;
+  bool saveRefused=false;
+  // Keep the previous editor and its Undo on screen until the selection is saved.
+  if (!LoadNotesPage(dialog,state,[&] {
+    NotesRememberView(dialog,state);
+    if (!CaptureNotesPage(dialog,state,false)) return false;
+    saveRefused=!CommitClientNotesDraft(dialog,state);
+    return !saveRefused;
+  })) {
+    if (index!=previousIndex) NotesRelocatePage(state,index,previousIndex);
+    state.pages[previousIndex]=std::move(previousPage);
+    state.baselines[previousIndex]=std::move(previousBaseline);
+    state.activePage=previousActive;
+    for (size_t i=0;i<state.pages.size();++i) state.pages[i].active=previousActiveFlags[i];
+    state.metadataChanged=wasChanged;
+    RefreshNotesTabs(dialog,state);UpdateNotesToolbar(dialog,state);SetNotesStatus(dialog,state);
+    const std::wstring notice=saveRefused ? client_notes::PersistenceFailure(
+        L"The tab change could not be saved. The previous tab is kept. Try opening the note again.") :
+        L"This note's editor could not be opened. Its saved content has been kept. Select the note again to retry.";
+    MessageBoxW(dialog,notice.c_str(),L"Client Notes",MB_OK|MB_ICONWARNING);
+    return false;
   }
+  state.preferredNextPage=0;
   std::erase(state.closedPages,target);
-  return SaveClientNotesDraft(dialog,state,true);
+  RefreshNotesTabs(dialog,state);
+  return true;
 }
-static bool NotesAddPage(HWND dialog,ClientNotesDialogState &state,client_notes::NotePage page,bool preserveMembership=false) {
-  if (state.pages.size()>=client_notes::kMaxPages) {
-    MessageBoxW(dialog,L"This notebook has 10,000 notes, including archived and deleted notes. Export or permanently remove unneeded deleted notes first.",L"Notes limit",MB_OK|MB_ICONINFORMATION); return false;
-  }
+static void NotesAppendPage(ClientNotesDialogState &state,client_notes::NotePage page,bool preserveMembership) {
   page.id=client_notes::NextId(state.pages); page.name=NotesUniqueName(state,page.name);
   if(!preserveMembership) page.deleted=page.archived=false;
   page.open=!page.deleted && !page.archived;page.pinned=false;
   page.created=page.modified=client_notes::Now(); page.cursor=page.scroll=0;
-  const uint64_t previousActive=state.attachedPageId;
-  const bool wasChanged=state.metadataChanged;
   state.pages.push_back(std::move(page)); state.baselines.emplace_back();
   if(state.pages.back().open) state.activePage=state.pages.size()-1;
   state.metadataChanged=true;
+}
+static bool NotesAddPage(HWND dialog,ClientNotesDialogState &state,client_notes::NotePage page) {
+  if (state.pages.size()>=client_notes::kMaxPages) {
+    MessageBoxW(dialog,L"This notebook has 10,000 notes, including archived and deleted notes. Export or permanently remove unneeded deleted notes first.",L"Notes limit",MB_OK|MB_ICONINFORMATION); return false;
+  }
+  const uint64_t previousActive=state.attachedPageId;
+  const bool wasChanged=state.metadataChanged;
+  NotesAppendPage(state,std::move(page),false);
   if (!NotesSelectAvailable(dialog,state)) {
     state.pages.pop_back();state.baselines.pop_back();state.activePage=state.pages.size();
     for (size_t i=0;i<state.pages.size();++i) if(state.pages[i].id==previousActive) {state.activePage=i;break;}
     state.metadataChanged=wasChanged;RefreshNotesTabs(dialog,state);return false;
   }
   return SaveClientNotesDraft(dialog,state,true);
+}
+enum class NotesCopyResult { Saved, EditorUnavailable, SaveRefused };
+static NotesCopyResult NotesSaveCopies(HWND dialog,ClientNotesDialogState &state,
+    std::vector<client_notes::NotePage> copies,bool preserveMembership) {
+  if (copies.empty()) return NotesCopyResult::Saved;
+  const size_t previousSize=state.pages.size(),previousActive=state.activePage;
+  const bool wasChanged=state.metadataChanged,wasLoadFailed=state.editorLoadFailed;
+  std::vector<bool> previousActiveFlags;
+  previousActiveFlags.reserve(previousSize);
+  for (const auto &page:state.pages) previousActiveFlags.push_back(page.active);
+  for (auto &page:copies) {
+    page.active=false;
+    NotesAppendPage(state,std::move(page),preserveMembership);
+  }
+  const bool openCopy=state.activePage>=previousSize && HasActiveNote(state);
+  if (!openCopy && previousActive>=previousSize) state.activePage=state.pages.size();
+  auto result=NotesCopyResult::EditorUnavailable;
+  const auto save=[&] {
+    const bool committed=CommitClientNotesDraft(dialog,state);
+    result=committed ? NotesCopyResult::Saved : NotesCopyResult::SaveRefused;
+    return committed;
+  };
+  // Publish all copies together, before revealing an opened copy or retiring
+  // the previous editor. Copies that stay closed need no editor change.
+  const bool saved=openCopy ? LoadNotesPage(dialog,state,[&] {
+    NotesRememberView(dialog,state);
+    return CaptureNotesPage(dialog,state,false) && save();
+  }) : save();
+  if (saved) {
+    state.preferredNextPage=0;
+    RefreshNotesTabs(dialog,state);
+    return NotesCopyResult::Saved;
+  }
+  state.pages.resize(previousSize);
+  state.baselines.resize(previousSize);
+  state.activePage=previousActive;
+  for (size_t i=0;i<previousSize;++i) state.pages[i].active=previousActiveFlags[i];
+  state.metadataChanged=wasChanged;
+  state.editorLoadFailed=wasLoadFailed;
+  RefreshNotesTabs(dialog,state);UpdateNotesToolbar(dialog,state);SetNotesStatus(dialog,state);
+  return result;
+}
+static void NotesImportNotebook(HWND dialog,ClientNotesDialogState &state,std::vector<client_notes::NotePage> imported) {
+  const auto result=NotesSaveCopies(dialog,state,std::move(imported),false);
+  if (result==NotesCopyResult::Saved) return;
+  std::wstring notice=L"The notebook could not be imported. The source file and existing notes are kept. Try importing again.";
+  if (result==NotesCopyResult::SaveRefused) notice=client_notes::PersistenceFailure(std::move(notice));
+  MessageBoxW(dialog,notice.c_str(),L"Import notebook",MB_OK|MB_ICONWARNING);
 }
 static void NotesReleasePageEditor(ClientNotesDialogState &state, uint64_t id) {
   state.editorViews.erase(id);state.editorUse.erase(id);state.editorLinks.erase(id);
@@ -427,7 +500,8 @@ static void NotesCloseTabAt(HWND dialog,ClientNotesDialogState &state,size_t ind
   if (index==state.activePage) NotesPreferAdjacentTab(state);
   NotesChangeMembership(dialog,state,{index},IDC_NOTES_CLOSE_TAB);
 }
-static bool NotesRestoreText(HWND dialog,ClientNotesDialogState &state,const client_notes::Revision &revision) {
+static bool NotesRestoreText(HWND dialog,ClientNotesDialogState &state,const client_notes::Revision &revision,
+                             const std::function<bool()> &publish={}) {
   // A revision can alias the active page's history. Keep its source independent
   // of any later page capture or revision bookkeeping.
   const client_notes::Revision source=revision;
@@ -443,12 +517,42 @@ static bool NotesRestoreText(HWND dialog,ClientNotesDialogState &state,const cli
     const bool ok=!data.dwError && stream.offset==stream.bytes.size() && reset && NotesRestoreMappedLinks(edit,state,bindings);
     if(ok) ApplyNotesTextColors(edit);
     return ok;
-  });
+  },publish);
   if(result!=NotesAppTransactionResult::Committed) {
-    NotesAppTransactionNotice(dialog,result,L"This version could not be restored completely. Your previous draft is still open.",L"Client Notes");return false;
+    const auto notice=publish ? L"This version could not be restored and saved. Your previous draft is still open. Try restoring it again." :
+                                L"This version could not be restored completely. Your previous draft is still open.";
+    NotesAppTransactionNotice(dialog,result,notice,L"Client Notes");return false;
   }
-  MarkNotesChanged(dialog,state);
+  if (!publish) MarkNotesChanged(dialog,state);
+  state.findNotice.clear();
+  NotesFindRefresh(dialog,state);
+  UpdateNotesToolbar(dialog,state);
   return true;
+}
+static bool NotesRestoreSavedVersion(HWND dialog,ClientNotesDialogState &state,
+                                     const client_notes::Revision &revision) {
+  if (!SaveClientNotesDraft(dialog,state,true)) return false;
+  auto previous=state.pages[state.activePage];
+  return NotesRestoreText(dialog,state,revision,[&] {
+    auto &page=state.pages[state.activePage];
+    bool captured=false;
+    try {
+      page.pristine=false;
+      state.formattingChanged=true;
+      captured=CaptureNotesPage(dialog,state,false);
+      if (captured) {
+        page.history=previous.history;
+        client_notes::RememberRevision(page,previous.rtf,true,&previous.links,
+                                       &previous.linkRanges,previous.linkRangesKnown);
+        NotesRememberView(dialog,state);
+      }
+    } catch (const std::bad_alloc &) {
+      captured=false;
+    }
+    if (captured && CommitClientNotesDraft(dialog,state)) return true;
+    page=std::move(previous);
+    return false;
+  });
 }
 static std::wstring NotesLower(std::wstring text) {
   if (!text.empty()) CharLowerBuffW(text.data(),static_cast<DWORD>(text.size())); return text;
@@ -861,7 +965,12 @@ static INT_PTR CALLBACK NotesLibraryProc(HWND dialog,UINT message,WPARAM wParam,
     if (choice==3) lib->selected.clear();
     NotesLibraryFill(dialog,*lib);return TRUE;
   }
-  if (id==IDC_NOTES_BATCH_EXPORT && !lib->history) {if (SaveClientNotesDraft(lib->owner,*lib->state,true)) NotesExportHandover(dialog,*lib->state,NotesLibrarySelection(dialog,*lib));return TRUE;}
+  if (id==IDC_NOTES_BATCH_EXPORT && !lib->history) {
+    const auto indices=NotesLibrarySelection(dialog,*lib);
+    if (!indices.empty() && SaveClientNotesDraft(lib->owner,*lib->state,true))
+      NotesExportHandover(dialog,*lib->state,indices);
+    return TRUE;
+  }
   if (lib->selecting && !lib->history && (id==IDOK || id==IDC_NOTES_OPEN_TICKET || (id==IDC_NOTES_RESULTS && HIWORD(wParam)==LBN_DBLCLK))) return TRUE;
   if (lib->selecting && !lib->history && (id==IDC_NOTES_ARCHIVE || id==IDC_NOTES_RESTORE || id==IDC_NOTES_DELETE)) {
     auto indices=NotesLibrarySelection(dialog,*lib);if (indices.empty()) return TRUE;auto &state=*lib->state;
@@ -898,13 +1007,7 @@ static INT_PTR CALLBACK NotesLibraryProc(HWND dialog,UINT message,WPARAM wParam,
   if (lib->history) {
     if (id==IDOK || (id==IDC_NOTES_RESULTS && HIWORD(wParam)==LBN_DBLCLK)) {
       const auto revision=state.pages[lib->page].history[lib->results[row]];
-      if(!SaveClientNotesDraft(lib->owner,state,true)) return TRUE;
-      const auto current=state.pages[lib->page];
-      if(!NotesRestoreText(lib->owner,state,revision)) return TRUE;
-      auto restored=current;restored.rtf=revision.rtf;restored.links=revision.links;restored.linkRanges=revision.linkRanges;restored.linkRangesKnown=revision.linkRangesKnown;
-      client_notes::RememberRevision(restored,current.rtf,true,&current.links,&current.linkRanges,current.linkRangesKnown);
-      state.pages[lib->page].history=std::move(restored.history);
-      if(SaveClientNotesDraft(lib->owner,state,true)) EndDialog(dialog,IDOK);
+      if (NotesRestoreSavedVersion(lib->owner,state,revision)) EndDialog(dialog,IDOK);
     }
     return TRUE;
   }
@@ -973,14 +1076,28 @@ static void NotesRecoverDrafts(HWND dialog,ClientNotesDialogState &state) {
     std::vector<client_notes::NotePage> drafts;
     if (snapshot.status!=client_notes::ReadStatus::Ok || !client_notes::ParseNotebook(snapshot.bytes,drafts)) continue;
     if (MessageBoxW(dialog,L"A recoverable draft from an earlier session was found. Recover changed notes as separate copies? Archived and deleted copies stay in Archive or Trash. Existing saved notes will be kept.",L"Recover notes",MB_YESNO|MB_ICONQUESTION)!=IDYES) continue;
-    bool recovered=true;
-    for (auto page : drafts) {
-      const bool changed=std::none_of(state.pages.begin(),state.pages.end(),[&](const auto &saved){return page.id==saved.id && NotesSameContent(page,saved) && page.deleted==saved.deleted && page.archived==saved.archived;});
-      if (!changed) continue;
-      page.name+=L" recovered"; page.history.clear(); page.pristine=false;
-      if (!NotesAddPage(dialog,state,std::move(page),true)) { recovered=false; break; }
+    std::erase_if(drafts,[&](const auto &page) {
+      return std::any_of(state.pages.begin(),state.pages.end(),[&](const auto &saved) {
+        return page.id==saved.id && NotesSameContent(page,saved) && page.deleted==saved.deleted && page.archived==saved.archived;
+      });
+    });
+    if (state.pages.size()+drafts.size()>client_notes::kMaxPages) {
+      MessageBoxW(dialog,L"This notebook does not have enough room to recover every changed note. The recovery file is kept. Make room, then reopen Notes to retry.",
+          L"Recover notes",MB_OK|MB_ICONWARNING);
+      continue;
     }
-    if (recovered) draft.Remove();
+    if (!drafts.empty() && !SaveClientNotesDraft(dialog,state,true)) return;
+    for (auto &page : drafts) {
+      page.name+=L" recovered"; page.history.clear(); page.pristine=false;
+    }
+    const auto result=NotesSaveCopies(dialog,state,std::move(drafts),true);
+    if (result==NotesCopyResult::Saved) {
+      draft.Remove();
+      continue;
+    }
+    std::wstring notice=L"The recovered notes could not be saved. The recovery file and existing notes are kept. Reopen Notes to retry recovery.";
+    if (result==NotesCopyResult::SaveRefused) notice=client_notes::PersistenceFailure(std::move(notice));
+    MessageBoxW(dialog,notice.c_str(),L"Recover notes",MB_OK|MB_ICONWARNING);
   }
 }
 static std::vector<client_notes::NotePage> NotesBuiltinTemplates() {
@@ -1074,25 +1191,43 @@ static client_notes::NotePage NotesSnippetFromSelection(HWND owner,const client_
   }
   return page;
 }
-struct NotesLinkPiece {LONG first,last;std::wstring label,url;};
-static bool NotesReplacementLinksFit(HWND edit,const client_notes::NotePage &page,const CHARRANGE &selected,LONG insertedLength,
-    const std::vector<NotesLinkPiece> &inserted) {
+struct NotesLinkPiece {LONG first,last;std::wstring label,url;bool alternate=false;};
+static bool NotesReplacementLinksFit(HWND edit,const ClientNotesDialogState &state,const client_notes::NotePage &page,
+    const CHARRANGE &selected,LONG insertedLength,const std::vector<NotesLinkPiece> &inserted,LONG preferred=0) {
   if(!page.links.empty() && !page.linkRangesKnown) return false;
   if(!client_notes::ValidLinkRanges(page.linkRanges,page.linkRangesKnown,page.links.size())) return false;
   const LONG first=selected.cpMin,last=selected.cpMax,delta=insertedLength-(last-first);
+  // Forecast the same cookie boundaries as NotesRestoreMappedLinks, including
+  // alternating adjacent captions and a partial edit of an existing caption.
+  std::map<std::wstring_view,LONG> primary;
+  std::set<std::wstring_view> multiple;
+  if(const auto it=state.editorLinks.find(page.id);it!=state.editorLinks.end())
+    for(const auto &[cookie,url]:it->second.urls) if(!primary.emplace(url,cookie).second)multiple.insert(url);
   std::vector<NotesLinkPiece> pieces;pieces.reserve(page.linkRanges.size()+inserted.size()+2);
   for(const auto &range:page.linkRanges) {
     const LONG begin=static_cast<LONG>(range.first),end=static_cast<LONG>(range.last);const auto &url=page.links[range.target].second;
-    const auto keep=[&](LONG from,LONG to,LONG offset) {if(from<to) pieces.push_back({from+offset,to+offset,NotesRangeText(edit,from,to),url});};
+    bool alternate=false;
+    if(multiple.contains(url)) {
+      LONG cookie=0;
+      if(!NotesRangeLinkEffects(edit,{begin,begin+1},nullptr,&cookie) || cookie<=0)return false;
+      alternate=cookie!=primary.at(url);
+    }
+    const auto keep=[&](LONG from,LONG to,LONG offset) {if(from<to) pieces.push_back({from+offset,to+offset,NotesRangeText(edit,from,to),url,alternate});};
     if(end<=first) keep(begin,end,0);
     else if(begin>=last) keep(begin,end,delta);
     else {keep(begin,(std::min)(end,first),0);keep((std::max)(begin,last),end,delta);}
   }
-  for(const auto &piece:inserted) if(piece.first<piece.last) pieces.push_back({first+piece.first,first+piece.last,piece.label,piece.url});
+  const NotesLinkPiece *previous=nullptr;bool alternate=false;
+  for(const auto &piece:inserted) if(piece.first<piece.last) {
+    alternate=previous ? previous->last==piece.first && previous->url==piece.url && !alternate :
+        preferred && multiple.contains(piece.url) && preferred!=primary.at(piece.url);
+    pieces.push_back({first+piece.first,first+piece.last,piece.label,piece.url,alternate});
+    previous=&piece;
+  }
   std::sort(pieces.begin(),pieces.end(),[](const auto &a,const auto &b){return a.first<b.first;});
   std::vector<NotesLinkPiece> joined;
   for(auto &piece:pieces) {
-    if(!joined.empty() && joined.back().last==piece.first && joined.back().url==piece.url) {joined.back().last=piece.last;joined.back().label+=piece.label;}
+    if(!joined.empty() && joined.back().last==piece.first && joined.back().url==piece.url && joined.back().alternate==piece.alternate) {joined.back().last=piece.last;joined.back().label+=piece.label;}
     else joined.push_back(std::move(piece));
   }
   std::set<std::pair<std::wstring,std::wstring>> targets;
@@ -1134,7 +1269,7 @@ static bool NotesInsertSnippet(HWND dialog,NotesTemplates &library,const client_
   NotesStream stream{page.rtf};EDITSTREAM data{reinterpret_cast<DWORD_PTR>(&stream),0,NotesStreamIn};
   HWND edit=GetDlgItem(library.owner,IDC_CLIENT_NOTES_TEXT);CHARRANGE selected{};NotesSelection(edit,selected);
   std::vector<NotesLinkPiece> pieces;const LONG length=NotesReplacementStoryLength(library.owner,page,pieces);
-  if(length<0 || !NotesReplacementLinksFit(edit,current,selected,length,pieces)) {MessageBoxW(dialog,L"The snippet's links cannot be inserted safely, or this replacement would exceed 256 link targets, 16,384 linked ranges or 2,048 characters per label. Your existing text and links are kept.",L"Snippet links",MB_OK|MB_ICONWARNING);return false;}
+  if(length<0 || !NotesReplacementLinksFit(edit,workspace,current,selected,length,pieces)) {MessageBoxW(dialog,L"The snippet's links cannot be inserted safely, or this replacement would exceed 256 link targets, 16,384 linked ranges or 2,048 characters per label. Your existing text and links are kept.",L"Snippet links",MB_OK|MB_ICONWARNING);return false;}
   GETTEXTLENGTHEX measure{GTL_PRECISE|GTL_NUMCHARS,1200};const LONG before=static_cast<LONG>(SendMessageW(edit,EM_GETTEXTLENGTHEX,reinterpret_cast<WPARAM>(&measure),0));
   const auto result=NotesApplyNativeTransaction(library.owner,workspace,selected,[&](HWND target) {
     SendMessageW(target,EM_STREAMIN,SF_RTF|SFF_SELECTION,reinterpret_cast<LPARAM>(&data));
@@ -1605,12 +1740,19 @@ static bool NotesWorkspaceCommand(HWND dialog,ClientNotesDialogState &state,UINT
   }
   if (command==IDC_NOTES_RETRY) { SaveClientNotesDraft(dialog,state,true); return true; }
   if (command==IDC_NOTES_TOPMOST || command==IDC_NOTES_PROGRESS) {
-    if (command==IDC_NOTES_TOPMOST) {
-      state.topmost=!state.topmost;
-      SetWindowPos(dialog,state.topmost ? HWND_TOPMOST : HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
-    } else state.showProgress=!state.showProgress;
-    WritePrivateProfileStringW(L"notes_window",command==IDC_NOTES_TOPMOST ? L"topmost" : L"progress",
-        (command==IDC_NOTES_TOPMOST ? state.topmost : state.showProgress) ? L"1" : L"0",g_sConfigPath.c_str());
+    const bool topmost = command == IDC_NOTES_TOPMOST;
+    const bool next = !(topmost ? state.topmost : state.showProgress);
+    if (!SaveConfigMutations(
+            topmost ? L"Always on top setting" : L"checklist progress setting",
+            {{L"notes_window", topmost ? L"topmost" : L"progress", next ? L"1" : L"0"}}))
+      return true;
+    if (topmost) {
+      state.topmost = next;
+      SetWindowPos(dialog, next ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    } else {
+      state.showProgress = next;
+    }
     return true;
   }
   if (command==IDC_NOTES_REOPEN) {
@@ -1665,7 +1807,7 @@ static bool NotesWorkspaceCommand(HWND dialog,ClientNotesDialogState &state,UINT
       std::wstring preview=L"Import "+std::to_wstring(imported.size())+L" notes as separate copies? Archived and deleted entries will also be recovered. Existing notes will remain unchanged.\n\n";
       for (size_t i=0;i<(std::min)(imported.size(),size_t{12});++i) preview+=imported[i].name+L"\n";
       if (MessageBoxW(dialog,preview.c_str(),L"Import notebook preview",MB_OKCANCEL|MB_ICONINFORMATION)!=IDOK) return true;
-      for (auto page : imported) if (!NotesAddPage(dialog,state,std::move(page))) break;
+      NotesImportNotebook(dialog,state,std::move(imported));
       return true;
     }
     if (bytes.bytes.size()>client_notes::kMaxRichBytes) return true;
@@ -1783,7 +1925,9 @@ static bool NotesWorkspaceCommand(HWND dialog,ClientNotesDialogState &state,UINT
     }
     if (input.first.empty()) input.first=input.second;
     auto &linkPage=state.pages[state.activePage];
-    if(!NotesReplacementLinksFit(edit,linkPage,selected,static_cast<LONG>(input.first.size()),{{0,static_cast<LONG>(input.first.size()),input.first,input.second}})) {
+    LONG preferred=0;
+    if(NotesNativeLinkAddress(edit,state,selected)==input.second)NotesRangeLinkEffects(edit,selected,nullptr,&preferred);
+    if(!NotesReplacementLinksFit(edit,state,linkPage,selected,static_cast<LONG>(input.first.size()),{{0,static_cast<LONG>(input.first.size()),input.first,input.second}},preferred)) {
       MessageBoxW(dialog,L"This replacement would exceed 256 link targets, 16,384 linked ranges or 2,048 characters per label. Your existing text and links are kept.",L"Link limit",MB_OK|MB_ICONWARNING);return true;
     }
     const auto result=NotesApplyNativeTransaction(dialog,state,selected,[&](HWND target) {
@@ -1800,7 +1944,7 @@ static bool NotesWorkspaceCommand(HWND dialog,ClientNotesDialogState &state,UINT
       format.dwEffects=CFE_LINK|CFE_LINKPROTECTED|CFE_UNDERLINE;format.crTextColor=g_bThemeIsDark ? RGB(138,205,235) : RGB(0,91,158);
       const bool formatted=SendMessageW(target,EM_SETCHARFORMAT,SCF_SELECTION,reinterpret_cast<LPARAM>(&format))!=0;
       LONG effects=CFE_LINK|CFE_LINKPROTECTED;bool linksOk=false;NotesRangeLinkEffects(target,selected,&effects,nullptr,false,&linksOk);
-      const LONG cookie=NotesRegisterLinkCookie(state,linkPage.id,input.second);
+      const LONG cookie=NotesRegisterLinkCookie(state,linkPage.id,input.second,0,preferred);
       return NotesBindLinkCookie(target,state,linkPage.id,selected,cookie) && linksOk && formatted &&
           NotesRangeText(target,selected.cpMin,selected.cpMax)==input.first;
     });
@@ -1861,11 +2005,33 @@ static bool NotesWorkspaceCommand(HWND dialog,ClientNotesDialogState &state,UINT
     if (DialogBoxParamW(g_hInst,MAKEINTRESOURCEW(IDD_NOTES_CLIENT_PICKER),dialog,NotesClientPickerProc,reinterpret_cast<LPARAM>(&picker))!=IDOK) return true;
     NotesInput input; input.first=picker.selected;
     fs::path destination;
-    if (client_notes::SamePageName(input.first,state.clientName) || !IsExistingClientProfile(input.first) || IsClientArchived(input.first) || !TryGetSafeClientProfilePath(input.first,destination) || !RevalidateSafeClientContainerPath(input.first,destination)) {
+    const auto availableDestination=[&] {
+      return IsExistingClientProfile(input.first) && !IsClientArchived(input.first) &&
+          RevalidateSafeClientContainerPath(input.first,destination);
+    };
+    if (client_notes::SamePageName(input.first,state.clientName) ||
+        !TryGetSafeClientProfilePath(input.first,destination) || !availableDestination()) {
       MessageBoxW(dialog,L"Choose a different, existing, unarchived client.",L"Client notes",MB_OK|MB_ICONWARNING); return true;
     }
+    // Record who the user is confirming without holding the folder open while
+    // the prompt is shown. A different client can take over the same path.
+    const auto destinationIdentity=[&] {
+      client_notes::NotebookDirectoryLease lease;
+      return lease.Acquire(destination,true) ? lease.identity : client_notes::DirectoryIdentity{};
+    }();
+    if (!destinationIdentity.valid) {
+      MessageBoxW(dialog,L"The destination could not be opened. The source note has been kept.",
+          L"Transfer note",MB_OK|MB_ICONWARNING); return true;
+    }
     if (MessageBoxW(dialog,(std::wstring(command==IDC_NOTES_MOVE ? L"Move" : L"Copy")+L" \""+page.name+L"\" from "+state.clientName+L" to "+input.first+L"?").c_str(),L"Confirm destination",MB_OKCANCEL|MB_ICONQUESTION)!=IDOK) return true;
+    if (!availableDestination()) {
+      MessageBoxW(dialog,L"Choose a different, existing, unarchived client.",L"Client notes",MB_OK|MB_ICONWARNING); return true;
+    }
     auto target=client_notes::ReadNotebook(destination);
+    if (target.directory_identity.valid && target.directory_identity!=destinationIdentity) {
+      MessageBoxW(dialog,L"The destination changed during confirmation. Choose the client again. The source note has been kept.",
+          L"Transfer note",MB_OK|MB_ICONWARNING); return true;
+    }
     if (target.status==client_notes::ReadStatus::Error || target.pages.size()>=client_notes::kMaxPages) { MessageBoxW(dialog,L"The destination notebook is unavailable or full.",L"Transfer note",MB_OK|MB_ICONWARNING); return true; }
     const auto expectedTarget=target;
     // Normalize any legacy TXT destination with the same native RTF exporter.
@@ -1878,7 +2044,7 @@ static bool NotesWorkspaceCommand(HWND dialog,ClientNotesDialogState &state,UINT
     auto copy=page; copy.id=client_notes::NextId(target.pages); copy.name=NotesUniqueName(naming,copy.name);
     copy.active=false; copy.open=false; copy.pinned=false; copy.pristine=false;
     target.pages.push_back(std::move(copy));
-    if (!client_notes::WriteNotebook(destination,target.pages,expectedTarget,[&]{return RevalidateSafeClientContainerPath(input.first,destination);})) {
+    if (!client_notes::WriteNotebook(destination,target.pages,expectedTarget,availableDestination)) {
       MessageBoxW(dialog,client_notes::PersistenceFailure(L"The destination could not be saved. The source note has been kept.").c_str(),L"Transfer note",MB_OK|MB_ICONWARNING); return true;
     }
     if (command==IDC_NOTES_MOVE) {

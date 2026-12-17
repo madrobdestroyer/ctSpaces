@@ -46,11 +46,11 @@ foreach($lane in $(if($Mode -eq 'All'){@('Core','Native')}else{@($Mode)})) {
  Fence
  $contents=[IO.File]::ReadAllText($native.Log);$guard=$null
  if($lane -eq 'Core') {
-  if($contents -notmatch 'Markdown core: 58 checks; 1 groups; 0 failures; windows/input/clipboard/browser=0\.'){throw 'The complete pure Markdown core scenarios did not finish.'}
+  if($contents -notmatch 'Markdown core: 106 checks; 1 groups; 0 failures; windows/input/clipboard/browser=0\.'){throw 'The complete pure Markdown core scenarios did not finish.'}
   $count=58;$groups=1
  } else {
-  if($contents -notmatch 'Markdown interchange: 222 checks; 8 private groups; 0 failures\.'){throw 'The complete native Markdown and table scenarios did not finish.'}
-  $count=222;$groups=8
+  if($contents -notmatch 'Markdown interchange: 241 checks; 9 private groups; 0 failures\.'){throw 'The complete native Markdown and table scenarios did not finish.'}
+  $count=241;$groups=9
   $match=[regex]::Match($contents,'Background guards: (\{[^\r\n]+\})');if(-not $match.Success){throw 'Native Markdown safety receipt is missing.'}
   $guard=$match.Groups[1].Value|ConvertFrom-Json
   foreach($field in 'forbiddenClipboard','forbiddenKeyboard','forbiddenRedraw','nativeVisibleEvents','nativeForegroundEvents','nativeFocusEvents') {

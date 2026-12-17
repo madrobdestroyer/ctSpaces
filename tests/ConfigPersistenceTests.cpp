@@ -1,13 +1,21 @@
 #include "../ConfigPersistence.h"
+#include "../BrowserTitle.h"
+#include "../ClientPreferenceEncoding.h"
+#include "../ClientShortcutName.h"
+#include "../FirefoxPreferences.h"
+#include "../NotesMarkdown.h"
 
 #include <windows.h>
 
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <latch>
 #include <stdexcept>
 #include <exception>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -622,10 +630,410 @@ void TestBoundedConfigurationStageNames() {
 
 #include "ConfigPublicationTests.inl"
 
+std::string UnicodeIniBytes(std::wstring_view text) {
+  std::string bytes("\xFF\xFE", 2);
+  bytes.append(reinterpret_cast<const char *>(text.data()),
+               text.size() * sizeof(wchar_t));
+  return bytes;
+}
+
+void TestMalformedUtf16Surrogates() {
+  TemporaryDirectory temporary;
+  const std::wstring malformed[] = {
+      std::wstring(1, static_cast<wchar_t>(0xD800)),
+      std::wstring(1, static_cast<wchar_t>(0xDC00)),
+      std::wstring{static_cast<wchar_t>(0xDBFF), L'A'},
+      std::wstring{static_cast<wchar_t>(0xD800), static_cast<wchar_t>(0xDBFF)},
+  };
+  unsigned checked = 0;
+  for (const auto &value : malformed) {
+    const auto config = temporary.path() / (L"bad-" + std::to_wstring(checked) + L".ini");
+    const auto original = UnicodeIniBytes(L"[user]\r\nkeep=" + value);
+    WriteBytes(config, original);
+    bool callbackRan = false;
+    std::wstring details;
+    const bool accepted = config_persistence::MutateIniFileAtomically(
+        config, [&](const fs::path &stage, std::wstring &) {
+          callbackRan = true;
+          return WritePrivateProfileStringW(L"user", L"theme", L"4",
+                                             stage.c_str()) != FALSE;
+        }, &details);
+    const bool unchanged = ReadBytes(config) == original;
+    std::cout << "CONFIG_UTF16_SURROGATE case=" << checked + 1
+              << " accepted=" << accepted << " callback=" << callbackRan
+              << " unchanged=" << unchanged << '\n';
+    Expect(!accepted && !callbackRan && unchanged &&
+               details.find(L"unpaired surrogate") != std::wstring::npos,
+           "An unpaired UTF-16 surrogate must be rejected before mutation");
+    ++checked;
+  }
+  const auto validConfig = temporary.path() / L"paired.ini";
+  const std::wstring validValue = L"New \U0001F680 note";
+  WriteBytes(validConfig, UnicodeIniBytes(L"[user]\r\nkeep=" + validValue + L"\r\n"));
+  Expect(config_persistence::ApplyIniMutationsAtomically(
+             validConfig, {{L"user", L"theme", L"4"}}) &&
+             ReadIniValue(validConfig, L"user", L"keep") == validValue,
+         "A valid UTF-16 surrogate pair must survive a setting update");
+  ExpectNoStagingFiles(temporary.path());
+  std::cout << "UTF-16 surrogate migration: " << checked + 1 << " cases, 0 failures.\n";
+}
+
+void RunConfigRound(unsigned round) {
+  constexpr const char *labels[] = {
+      "utf8-unicode-section-and-key", "utf16-distinct-unicode-values",
+      "long-imported-setting", "empty-utf8-import", "empty-value-and-key-removal",
+      "utf8-truncated-four-byte-sequence", "utf8-overlong-sequence",
+      "utf16-big-endian-import", "staged-exception-preserves-file",
+      "invalid-batch-is-atomic",
+  };
+  TemporaryDirectory temporary;
+  const fs::path config = temporary.path() / L"settings.ini";
+  const std::string utf8Bom("\xEF\xBB\xBF", 3);
+  const std::string ordinary = "[user]\r\ntheme=2\r\nkeep=Original\r\n";
+  std::wstring details;
+  unsigned checks = 0;
+  const auto check = [&](bool passed, const char *message) {
+    Expect(passed, message);
+    ++checks;
+  };
+  const auto update = [&] {
+    return config_persistence::ApplyIniMutationsAtomically(
+        config, {{L"user", L"theme", L"4"}}, &details);
+  };
+
+  switch (round) {
+  case 1:
+    WriteBytes(config, utf8Bom + "[\xE8\xA8\xAD\xE5\xAE\x9A]\r\n"
+                            "\xE5\x90\x8D=\xF0\x9F\x9A\x80\r\n");
+    check(update(), "Imported UTF-8 settings remain writable");
+    check(ReadIniValue(config, L"\u8A2D\u5B9A", L"\u540D") == L"\U0001F680",
+          "Unicode section, key and supplementary value remain readable");
+    break;
+  case 2:
+    WriteBytes(config, UnicodeIniBytes(L"[opaque]\r\nfirst=caf\u00E9\r\nsecond=cafe\u0301\r\n"));
+    check(update(), "Imported UTF-16 settings remain writable");
+    check(ReadIniValue(config, L"opaque", L"first") == L"caf\u00E9" &&
+              ReadIniValue(config, L"opaque", L"second") == L"cafe\u0301",
+          "Composed and decomposed Unicode values remain code-unit exact");
+    break;
+  case 3: {
+    const std::string value = std::string(4096, 'x') + "end";
+    WriteBytes(config, "[opaque]\r\nvalue=" + value + "\r\n");
+    check(update(), "A long unrelated imported setting permits an update");
+    std::wstring actual(value.size() + 1, L'\0');
+    const auto length = GetPrivateProfileStringW(
+        L"opaque", L"value", L"", actual.data(),
+        static_cast<DWORD>(actual.size()), config.c_str());
+    actual.resize(length);
+    check(actual == std::wstring(value.begin(), value.end()),
+          "The long imported value survives without truncation");
+    break;
+  }
+  case 4:
+    WriteBytes(config, utf8Bom);
+    check(update(), "An empty BOM-marked UTF-8 input accepts its first setting");
+    check(ReadIniValue(config, L"user", L"keep") == L"<missing>",
+          "Empty import does not fabricate any unrelated preference");
+    break;
+  case 5:
+    WriteBytes(config, ordinary + "placeholder=nonempty\r\nobsolete=yes\r\n");
+    check(config_persistence::ApplyIniMutationsAtomically(
+              config, {{L"user", L"placeholder", L""},
+                       {L"user", L"obsolete", std::nullopt},
+                       {L"user", L"theme", L"4"}}, &details),
+          "Empty value and removal can commit in the same setting update");
+    check(ReadIniValue(config, L"user", L"placeholder").empty() &&
+              ReadIniValue(config, L"user", L"obsolete") == L"<missing>" &&
+              ReadIniValue(config, L"user", L"keep") == L"Original",
+          "An empty setting stays present while the removed key is absent");
+    break;
+  case 6:
+  case 7:
+  case 8: {
+    const auto original = round == 8 ? std::string("\xFE\xFF\x00[\x00u", 6) :
+        utf8Bom + "[user]\r\nkeep=" + (round == 6 ? "\xF0\x9F\x9A" : "\xC0\xAF");
+    WriteBytes(config, original);
+    check(!update(), "The unsupported or malformed import refuses the setting update");
+    check(details.find(round == 8 ? L"unsupported big-endian" : L"could not be decoded") != std::wstring::npos,
+          "The refusal reports the specific import encoding failure");
+    check(ReadBytes(config) == original, "Rejected import bytes remain exact");
+    break;
+  }
+  case 9:
+    WriteBytes(config, ordinary);
+    check(!config_persistence::MutateIniFileAtomically(
+              config, [&](const fs::path &stage, std::wstring &) -> bool {
+                check(WritePrivateProfileStringW(L"user", L"theme", L"4", stage.c_str()) != FALSE,
+                      "The staged write succeeds before the injected exception");
+                throw std::runtime_error("Synthetic settings write exception");
+              }, &details),
+          "An exception after modifying the stage cancels publication");
+    check(details.find(L"standard exception") != std::wstring::npos && ReadBytes(config) == ordinary,
+          "The exception preserves the original bytes and reports a retryable failure");
+    break;
+  case 10:
+    WriteBytes(config, ordinary);
+    check(!config_persistence::ApplyIniMutationsAtomically(
+              config, {{L"user", L"theme", L"4"}, {L"user", L"", L"invalid"}}, &details),
+          "A later invalid key rejects the entire settings batch");
+    check(details.find(L"invalid INI mutation") != std::wstring::npos,
+          "An invalid mutation gives the caller a diagnostic");
+    check(ReadBytes(config) == ordinary, "An earlier valid mutation does not partially commit");
+    break;
+  }
+
+  if (round <= 5) {
+    check(ReadIniValue(config, L"user", L"theme") == L"4",
+          "The changed setting is visible after publication");
+    ExpectUtf16LeIni(config);
+  }
+  ExpectNoStagingFiles(temporary.path());
+  std::cout << "APP_CONFIG_ROUND round=" << round << " case=" << labels[round - 1] << '\n';
+  std::cout << "Config round case: " << checks << " checks, 0 failures.\n";
+}
+
+void RunConfigRoundZ(unsigned round) {
+  constexpr const char *labels[] = {
+      "oversized-raw-rewrite-reports-actual-limit",
+      "oversized-source-is-refused-before-callback",
+      "ansi-expansion-beyond-limit-preserves-original",
+      "binary-raw-update-keeps-nontext-bytes",
+      "raw-create-requires-explicit-authorization",
+      "readonly-settings-preserved-until-retry",
+      "ordered-settings-batch-removes-and-recreates-section",
+      "utf16-bom-only-accepts-first-setting",
+      "silent-mutator-refusal-keeps-last-commit",
+      "simultaneous-settings-writes-keep-both-changes",
+  };
+  TemporaryDirectory temporary;
+  const auto config = temporary.path() / L"settings.ini";
+  const std::string ini = "[user]\r\ntheme=2\r\nbrowser=firefox\r\n";
+  std::wstring details;
+  unsigned checks = 0;
+  const auto check = [&](bool passed, const char *message) {
+    Expect(passed, message);
+    ++checks;
+  };
+  const auto setTheme = [&] {
+    return config_persistence::ApplyIniMutationsAtomically(
+        config, {{L"user", L"theme", L"4"}}, &details);
+  };
+  const auto writeRaw = [&](const std::string &value, size_t limit, bool allowCreate) {
+    return config_persistence::MutateRawFileAtomically(
+        config, [&](const fs::path &stage, std::wstring &) {
+          WriteBytes(stage, value);
+          return true;
+        }, limit, allowCreate, &details);
+  };
+  const auto limitExplained = [&] {
+    return details.find(L"exceeds its supported size") != std::wstring::npos;
+  };
+
+  switch (round) {
+  case 1: {
+    constexpr size_t limit = 16;
+    const std::string original = "current setting";
+    WriteBytes(config, original);
+    const bool refused = !writeRaw(std::string(limit + 1, 'x'), limit, false);
+    const bool preserved = ReadBytes(config) == original;
+    std::cout << "CONFIG_SIZE_REFUSAL source=staged-output refused=" << refused
+              << " preserved=" << preserved << " explained=" << limitExplained() << '\n';
+    check(refused && preserved, "Oversized staged bytes must leave the original file exact");
+    check(limitExplained(), "An oversized staged output must report the size limit");
+    const std::string exactLimit(limit, 'y');
+    check(writeRaw(exactLimit, limit, false) && ReadBytes(config) == exactLimit &&
+              details.empty(),
+          "A bounded retry must save the whole update and clear the previous failure");
+    break;
+  }
+  case 2: {
+    constexpr size_t limit = 16;
+    const std::string original(limit + 1, 'x');
+    WriteBytes(config, original);
+    bool called = false;
+    const bool refused = !config_persistence::MutateRawFileAtomically(
+        config, [&](const fs::path &, std::wstring &) {
+          called = true;
+          return false;
+        }, limit, false, &details);
+    const bool preserved = ReadBytes(config) == original;
+    std::cout << "CONFIG_SIZE_REFUSAL source=original-input refused=" << refused
+              << " preserved=" << preserved << " explained=" << limitExplained() << '\n';
+    check(refused && !called && preserved,
+          "An oversized original must be refused before attempting a mutation");
+    check(limitExplained(), "An oversized original must report the size limit");
+    check(writeRaw(std::string(limit, 'z'), limit + 1, false) &&
+              ReadBytes(config) == std::string(limit, 'z'),
+          "The same input at its permitted boundary supports a subsequent shrink");
+    break;
+  }
+  case 3: {
+    constexpr size_t legacySize = 8 * 1024 * 1024;
+    const std::string original = ini + ";" + std::string(legacySize - ini.size() - 1, 'x');
+    WriteBytes(config, original);
+    bool called = false;
+    const bool refused = !config_persistence::MutateIniFileAtomically(
+        config, [&](const fs::path &stage, std::wstring &) {
+          called = true;
+          return WritePrivateProfileStringW(L"user", L"theme", L"4", stage.c_str()) != FALSE;
+        }, &details);
+    const bool preserved = ReadBytes(config) == original;
+    std::cout << "CONFIG_SIZE_REFUSAL source=legacy-expansion refused=" << refused
+              << " preserved=" << preserved << " explained=" << limitExplained() << '\n';
+    check(called && refused && preserved,
+          "Legacy ANSI expansion must never publish beyond the normalized bound");
+    check(limitExplained(), "A normalized output beyond the bound must report its size");
+    break;
+  }
+  case 4: {
+    const std::string original("\xFF\0start\r\n", 9);
+    const std::string desired("\0\xFE\xFF\r\nnew\0", 9);
+    WriteBytes(config, original);
+    check(writeRaw(desired, desired.size(), false),
+          "Valid binary output at its boundary must be allowed");
+    check(ReadBytes(config) == desired, "The raw publisher must preserve every byte exactly");
+    break;
+  }
+  case 5: {
+    check(!writeRaw("private raw payload", 32, false) && !fs::exists(config),
+          "A require-existing update must not create a missing file");
+    check(writeRaw("private raw payload", 32, true) &&
+              ReadBytes(config) == "private raw payload" && details.empty(),
+          "An explicitly creatable raw target publishes the complete bytes");
+    break;
+  }
+  case 6: {
+    WriteBytes(config, ini);
+    check(SetFileAttributesW(config.c_str(), FILE_ATTRIBUTE_READONLY) != FALSE,
+          "The private settings fixture supports the Windows read-only flag");
+    const bool refused = !setTheme();
+    const bool preserved = ReadBytes(config) == ini &&
+        (GetFileAttributesW(config.c_str()) & FILE_ATTRIBUTE_READONLY);
+    check(SetFileAttributesW(config.c_str(), FILE_ATTRIBUTE_NORMAL) != FALSE,
+          "The private settings fixture can be made writable again");
+    check(refused && preserved && !details.empty(),
+          "A read-only settings file must keep its bytes and attributes on refusal");
+    check(setTheme() && ReadIniValue(config, L"user", L"theme") == L"4" &&
+              ReadIniValue(config, L"user", L"browser") == L"firefox",
+          "The same settings change can be retried after clearing read-only");
+    break;
+  }
+  case 7: {
+    WriteBytes(config, ini + "[obsolete]\r\nold=yes\r\n[guide]\r\nrevision=4\r\n");
+    const std::vector<IniMutation> changes{
+        {L"obsolete", L"old", L"temporary"},
+        {L"obsolete", std::nullopt, std::nullopt},
+        {L"obsolete", L"new", L"retained"},
+        {L"user", L"theme", L"4"},
+        {L"user", L"theme", L"6"},
+    };
+    check(config_persistence::ApplyIniMutationsAtomically(config, changes, &details),
+          "Ordered removals and writes can publish together");
+    check(ReadIniValue(config, L"obsolete", L"old") == L"<missing>" &&
+              ReadIniValue(config, L"obsolete", L"new") == L"retained" &&
+              ReadIniValue(config, L"user", L"theme") == L"6",
+          "Section recreation and a later overwrite respect batch order");
+    check(ReadIniValue(config, L"user", L"browser") == L"firefox" &&
+              ReadIniValue(config, L"guide", L"revision") == L"4",
+          "Ordered settings publication keeps unrelated preferences");
+    break;
+  }
+  case 8:
+    WriteBytes(config, UnicodeIniBytes(L""));
+    check(setTheme(), "An existing BOM-only UTF-16 file accepts the first saved setting");
+    check(ReadIniValue(config, L"user", L"theme") == L"4" && details.empty(),
+          "The first saved setting is readable as a normal Unicode preference");
+    ExpectUtf16LeIni(config);
+    break;
+  case 9: {
+    WriteBytes(config, ini);
+    check(setTheme(), "The first valid settings transaction commits");
+    const auto saved = ReadBytes(config);
+    bool wrote = false;
+    const bool refused = !config_persistence::MutateIniFileAtomically(
+        config, [&](const fs::path &stage, std::wstring &) {
+          wrote = WritePrivateProfileStringW(L"user", L"theme", L"6", stage.c_str()) != FALSE;
+          return false;
+        }, &details);
+    check(refused && wrote && ReadBytes(config) == saved,
+          "A silently declined later transaction must preserve the prior saved state");
+    check(details.find(L"staged configuration update was rejected") != std::wstring::npos,
+          "A silent callback refusal supplies an explanatory fallback");
+    break;
+  }
+  case 10: {
+    WriteBytes(config, ini);
+    std::latch launch(2);
+    bool themeSaved = false, browserSaved = false;
+    std::jthread updateTheme([&] {
+      launch.arrive_and_wait();
+      themeSaved = config_persistence::ApplyIniMutationsAtomically(
+          config, {{L"user", L"theme", L"4"}});
+    });
+    launch.arrive_and_wait();
+    browserSaved = config_persistence::ApplyIniMutationsAtomically(
+        config, {{L"user", L"browser", L"edge"}});
+    updateTheme.join();
+    check(themeSaved && browserSaved, "Both independent in-process settings writers must save");
+    check(ReadIniValue(config, L"user", L"theme") == L"4" &&
+              ReadIniValue(config, L"user", L"browser") == L"edge",
+          "Serialized writers must preserve both changes from the same starting file");
+    break;
+  }
+  }
+  const auto entries = std::distance(fs::directory_iterator(temporary.path()), fs::directory_iterator{});
+  check(entries == 1, "The transaction must consume or remove every private staging artifact");
+  std::cout << "APP_CONFIG_ROUND_Z round=" << round << " case=" << labels[round - 1] << '\n';
+  std::cout << "Config round Z: " << checks << " checks, 0 failures; file-only.\n";
+}
+
+#include "ConfigWriteEdgeCases.inl"
+#include "ClientWorkflowSamples.inl"
+
 } // namespace
 
-int wmain() {
+int wmain(int argc, wchar_t **argv) {
   try {
+    if (argc == 3 && std::wstring_view(argv[1]) == L"--client-workflow-sample") {
+      const std::wstring_view index = argv[2];
+      Expect(index == L"10" || (index.size() == 1 && index.front() >= L'0' && index.front() <= L'9'),
+             "Client workflow seed must be from 0 to 10");
+      RunClientWorkflowSamples(index == L"10" ? 10 : static_cast<unsigned>(index.front() - L'0'));
+      return 0;
+    }
+    if (argc == 3 && std::wstring_view(argv[1]) == L"--config-write-edge") {
+      const std::wstring_view index = argv[2];
+      Expect(index == L"10" || (index.size() == 1 && index.front() >= L'1' && index.front() <= L'9'),
+             "Configuration write case must be from 1 to 10");
+      RunConfigWriteEdge(index == L"10" ? 10 : static_cast<unsigned>(index.front() - L'0'));
+      return 0;
+    }
+    if (argc == 3 && std::wstring_view(argv[1]) == L"--config-round-z") {
+      const std::wstring_view index = argv[2];
+      Expect(index == L"10" || (index.size() == 1 && index.front() >= L'1' && index.front() <= L'9'),
+             "Configuration round Z must be from 1 to 10");
+      RunConfigRoundZ(index == L"10" ? 10 : static_cast<unsigned>(index.front() - L'0'));
+      return 0;
+    }
+    if (argc == 2) {
+      std::wstring_view argument = argv[1];
+      if (argument == L"--config-malformed-surrogates") {
+        TestMalformedUtf16Surrogates();
+        return 0;
+      }
+      constexpr std::wstring_view prefix = L"--config-round-";
+      Expect(argument.starts_with(prefix), "Unknown config test selector");
+      argument.remove_prefix(prefix.size());
+      if (argument == L"10") {
+        RunConfigRound(10);
+      } else {
+        Expect(argument.size() == 1 && argument.front() >= L'1' && argument.front() <= L'9',
+               "Configuration round must be from 1 to 10");
+        RunConfigRound(static_cast<unsigned>(argument.front() - L'0'));
+      }
+      return 0;
+    }
+    Expect(argc == 1, "Expected no arguments or one config test selector");
     TestSuccessfulAtomicSectionReplacement();
     TestUnicodeRoundTripAndAnsiMigration();
     TestMalformedUtf16IsRejectedBeforeMutation();

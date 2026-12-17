@@ -359,6 +359,7 @@ BOOL WINAPI notes_test::MonitorInfo(HMONITOR monitor,LPMONITORINFO info) {
 
 static std::deque<int> answers;
 static std::function<INT_PTR(LPCWSTR,DLGPROC,LPARAM)> notesDialogObserver;
+static std::function<void(const wchar_t *)> notesNoticeObserver;
 static std::function<BOOL(OPENFILENAMEW *)> notesFilePickerObserver;
 static std::deque<std::pair<std::wstring,std::wstring>> inputs;
 static std::deque<std::wstring> files;
@@ -433,9 +434,10 @@ static void Check(bool condition,const char *name) {
   if (!condition) throw std::runtime_error(name);
   ++checks; std::cout << "PASS " << name << std::endl;
 }
-int CtSpacesInstallerTestMessageBox(HWND,LPCWSTR text,LPCWSTR,UINT flags) {
+int CtSpacesInstallerTestMessageBox(HWND,LPCWSTR text,LPCWSTR caption,UINT flags) {
   lastNotice=text;
   std::wcout << L"Notice: " << text << std::endl;
+  if (notesNoticeObserver) notesNoticeObserver(caption);
   if (!answers.empty()) { int result=answers.front(); answers.pop_front(); return result; }
   return (flags & MB_YESNO) ? IDNO : IDOK;
 }
@@ -2586,8 +2588,10 @@ static void NotesAuditFailureRegressions() {
   Check(!failNextNotesEditor && state.activePage==0 && TabCtrl_GetCurSel(tabs)==0 && correct(),"Mouse-wheel allocation failure cannot switch note identity");
   RECT tab{};TabCtrl_GetItemRect(tabs,1,&tab);failNextNotesEditor=true;
   SendMessageW(tabs,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(tab.right-ScaleByDpi(10,GetDpiForWindow(tabs)),tab.top+10));
-  Check(!failNextNotesEditor && state.pages[0].open && state.pages[1].open && state.activePage==0 && correct(),
-      "Clicking an unloaded tab's X cannot close the previous note after allocation failure");
+  Check(failNextNotesEditor && state.pages[0].open && !state.pages[1].open && state.activePage==0 && Edit(owner)==sourceEdit && correct(),
+      "Clicking an unloaded tab's X closes that tab without allocating an editor or closing the active note");
+  failNextNotesEditor=false;
+  state.pages[1].open=true;state.metadataChanged=true;RefreshNotesTabs(owner,state);Save(owner);
   // A defensive capture refuses even a caller that supplies a mismatched index.
   state.activePage=1;
   Check(!CaptureNotesPage(owner,state,false) && correct(),"Capture rejects a mismatched attached document identity");
@@ -3118,10 +3122,19 @@ static void NotesLibrarySearchDecoder() {
 #include "NotesMoveSaveTests.inl"
 #include "NotesWorkspaceRoundCases.inl"
 #include "NotesWorkspaceRoundUCases.inl"
+#include "NotesSaveActionsTests.inl"
+#include "NotesWorkspaceRoundVCases.inl"
+#include "NotesWorkspaceRoundWCases.inl"
+#include "NotesWorkspaceRoundXCases.inl"
+#include "NotesWorkspaceRoundYCases.inl"
+#include "NotesWorkspaceRoundZCases.inl"
+#include "NotesWorkspaceEdgeCases.inl"
+#include "NotesOptionRounds.inl"
+#include "NotesCaptionEditRounds.inl"
 
 int wmain(int argc,wchar_t **argv) {
   try {
-    const auto backgroundSelector=[](const wchar_t *selector){return !wcscmp(selector,L"--polish-background") || !wcscmp(selector,L"--library-selection-background") || !wcscmp(selector,L"--workflow-edges-background") || !wcscmp(selector,L"--interaction-edges-background") || !wcscmp(selector,L"--inactive-tab-close-background") || !wcscmp(selector,L"--details-tab-close-background") || !wcscmp(selector,L"--details-tab-switch-background") || !wcscmp(selector,L"--move-save-background") || !wcscmp(selector,L"--notes-round-background") || !wcscmp(selector,L"--notes-round-u-background") || NotesBackgroundSelector(selector);};
+    const auto backgroundSelector=[](const wchar_t *selector){return !wcscmp(selector,L"--polish-background") || !wcscmp(selector,L"--library-selection-background") || !wcscmp(selector,L"--workflow-edges-background") || !wcscmp(selector,L"--interaction-edges-background") || !wcscmp(selector,L"--inactive-tab-close-background") || !wcscmp(selector,L"--details-tab-close-background") || !wcscmp(selector,L"--details-tab-switch-background") || !wcscmp(selector,L"--move-save-background") || !wcscmp(selector,L"--save-actions-background") || !wcscmp(selector,L"--editor-load-background") || !wcscmp(selector,L"--notes-round-background") || !wcscmp(selector,L"--notes-round-u-background") || !wcscmp(selector,L"--notes-round-v-background") || !wcscmp(selector,L"--notes-round-w-background") || !wcscmp(selector,L"--notes-round-x-background") || !wcscmp(selector,L"--notes-round-y-background") || !wcscmp(selector,L"--notes-round-z-background") || !wcscmp(selector,L"--find-edges-background") || !wcscmp(selector,L"--reuse-edges-background") || !wcscmp(selector,L"--notes-options-background") || !wcscmp(selector,L"--caption-cycle-background") || NotesBackgroundSelector(selector);};
     const bool explicitBackground=argc>1 && !wcscmp(argv[1],L"--headless-background");
     if(explicitBackground && (argc<3 || !backgroundSelector(argv[2]))) {
       std::cerr<<"Background argument refused before native initialization; native windows created=0\n";return 2;
@@ -3129,11 +3142,21 @@ int wmain(int argc,wchar_t **argv) {
     if(explicitBackground){--argc;++argv;}
     unsigned round = 0;
     const bool currentRound = argc > 1 && !wcscmp(argv[1], L"--notes-round-u-background");
-    if (currentRound || (argc > 1 && !wcscmp(argv[1], L"--notes-round-background"))) {
+    const bool followupRound = argc > 1 && !wcscmp(argv[1], L"--notes-round-v-background");
+    const bool importRound = argc > 1 && !wcscmp(argv[1], L"--notes-round-w-background");
+    const bool recoveryRound = argc > 1 && !wcscmp(argv[1], L"--notes-round-x-background");
+    const bool orphanRound = argc > 1 && !wcscmp(argv[1], L"--notes-round-y-background");
+    const bool libraryRound = argc > 1 && !wcscmp(argv[1], L"--notes-round-z-background");
+    const bool findEdges = argc > 1 && !wcscmp(argv[1], L"--find-edges-background");
+    const bool reuseEdges = argc > 1 && !wcscmp(argv[1], L"--reuse-edges-background");
+    const bool optionsCase = argc > 1 && !wcscmp(argv[1], L"--notes-options-background");
+    const bool captionCycle = argc > 1 && !wcscmp(argv[1], L"--caption-cycle-background");
+    if (captionCycle || optionsCase || findEdges || reuseEdges || currentRound || followupRound || importRound || recoveryRound || orphanRound || libraryRound || (argc > 1 && !wcscmp(argv[1], L"--notes-round-background"))) {
       const std::wstring_view argument = argc == 3 ? argv[2] : L"";
       if (argument == L"10") round = 10;
       else if (argument.size() == 1 && argument[0] >= L'1' && argument[0] <= L'9')
         round = static_cast<unsigned>(argument[0] - L'0');
+      if ((optionsCase || captionCycle) && argument==L"pilot") round=11;
       if (!explicitBackground || !round) {
         std::cerr << "Notes round requires the explicit background flag and a round from 1 through 10.\n";
         return 2;
@@ -3152,13 +3175,40 @@ int wmain(int argc,wchar_t **argv) {
     g_hGui=CreateWindowExW(0,L"STATIC",L"Notes test parent",WS_OVERLAPPED,0,0,100,100,nullptr,nullptr,g_hInst,nullptr);
     if(backgroundNotesTests) NotesBackgroundAudit("initialization");
     if (round) {
-      const bool passed = currentRound ? notes_workspace_round_u_cases::Run(round) :
-          notes_workspace_round_cases::Run(round);
+      bool passed;
+      if (captionCycle) passed = CaptionEditCycle(round==11?0:round);
+      else if (optionsCase) passed = NotesOptionsCase(round==11?0:round);
+      else if (findEdges) passed = notes_editor_edges::FindCase(round);
+      else if (reuseEdges) passed = notes_editor_edges::ReusableCase(round);
+      else if (libraryRound) passed = notes_workspace_round_z_cases::Run(round);
+      else if (orphanRound) passed = notes_workspace_round_y_cases::Run(round);
+      else if (recoveryRound) passed = notes_workspace_round_x_cases::Run(round);
+      else if (importRound) passed = notes_workspace_round_w_cases::Run(round);
+      else if (followupRound) passed = notes_workspace_round_v_cases::Run(round);
+      else if (currentRound) passed = notes_workspace_round_u_cases::Run(round);
+      else passed = notes_workspace_round_cases::Run(round);
       DestroyWindow(g_hGui);
       NotesBackgroundAudit("Notes round case cleanup");
       NotesBackgroundBanner();
       std::cout << "Notes round case: " << checks << " checks, " << (passed ? 0 : 1) << " failures.\n";
       return passed ? 0 : 1;
+    }
+    if (argc > 1 && !wcscmp(argv[1], L"--save-actions-background")) {
+      const unsigned failures = notes_save_actions::Run();
+      DestroyWindow(g_hGui);
+      NotesBackgroundAudit("Notes save action cleanup");
+      NotesBackgroundBanner();
+      std::cout << "Notes save actions: " << checks << " checks, " << failures << " failures.\n";
+      return failures ? 1 : 0;
+    }
+    if (argc > 1 && !wcscmp(argv[1], L"--editor-load-background")) {
+      NotesAuditFailureRegressions();
+      NotesAuditEditorCache(false);
+      DestroyWindow(g_hGui);
+      NotesBackgroundAudit("Notes editor load cleanup");
+      NotesBackgroundBanner();
+      std::cout << "Notes editor load: " << checks << " checks passed.\n";
+      return 0;
     }
     if(argc>1 && !wcscmp(argv[1],L"--move-save-background")) {
       const bool passed=notes_move_save::Run();
@@ -3234,9 +3284,9 @@ int wmain(int argc,wchar_t **argv) {
     if(argc>1 && !wcscmp(argv[1],L"--link-undo-binding")) {
       NotesLinkUndoBindings();DestroyWindow(g_hGui);NotesBackgroundAudit("link binding cleanup");NotesBackgroundBanner();std::cout<<"Notes link Undo binding: "<<checks<<" checks passed.\n";return 0;
     }
-    if(argc>1 && !wcscmp(argv[1],L"--bulk-link-undo")) {NotesBulkLinkUndoBindings();DestroyWindow(g_hGui);std::cout<<"Notes bulk link Undo: "<<checks<<" checks passed.\n";return 0;}
+    if(argc>1 && !wcscmp(argv[1],L"--bulk-link-undo")) {NotesBulkLinkUndoBindings();DestroyWindow(g_hGui);if(backgroundNotesTests){NotesBackgroundAudit("bulk link Undo cleanup");NotesBackgroundBanner();}std::cout<<"Notes bulk link Undo: "<<checks<<" checks passed.\n";return 0;}
     if(argc>1 && !wcscmp(argv[1],L"--extended-regression")) {HWND dialog=Open(L"Workspace QA");Tests(dialog);Extended(dialog);DestroyWindow(dialog);DestroyWindow(g_hGui);std::cout<<"Notes extended regression: "<<checks<<" checks passed.\n";return 0;}
-    if(argc>1 && !wcscmp(argv[1],L"--snippet-link-limit")) {NotesSnippetLinkLimits(argc>2 && !wcscmp(argv[2],L"ranges"));DestroyWindow(g_hGui);std::cout<<"Notes snippet link limits: "<<checks<<" checks passed.\n";return 0;}
+    if(argc>1 && !wcscmp(argv[1],L"--snippet-link-limit")) {NotesSnippetLinkLimits(argc>2 && !wcscmp(argv[2],L"ranges"));DestroyWindow(g_hGui);if(backgroundNotesTests){NotesBackgroundAudit("snippet limits cleanup");NotesBackgroundBanner();}std::cout<<"Notes snippet link limits: "<<checks<<" checks passed.\n";return 0;}
     if(argc>1 && !wcscmp(argv[1],L"--editor-resource-stress")) {
       NotesAuditEditorCache(true);DestroyWindow(g_hGui);std::cout<<"Notes 10,000-note resource stress: "<<checks<<" checks passed.\n";return 0;
     }

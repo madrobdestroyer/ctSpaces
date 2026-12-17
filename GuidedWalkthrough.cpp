@@ -3,8 +3,6 @@
 #include <windows.h>
 
 #include <array>
-#include <cerrno>
-#include <cwchar>
 #include <limits>
 
 namespace guided_walkthrough {
@@ -319,19 +317,23 @@ bool KnownProfilePathIsAbsent(const std::filesystem::path &path) {
 unsigned ReadUnsigned(const std::filesystem::path &configPath,
                       const std::wstring &key) {
   wchar_t text[32]{};
-  GetPrivateProfileStringW(L"guide", key.c_str(), L"", text,
-                           static_cast<DWORD>(std::size(text)),
-                           configPath.c_str());
-  if (!text[0] || text[0] == L'-')
+  const DWORD length = GetPrivateProfileStringW(
+      L"guide", key.c_str(), L"", text, static_cast<DWORD>(std::size(text)),
+      configPath.c_str());
+  if (length == 0 || length >= std::size(text) - 1)
     return 0;
-  wchar_t *end = nullptr;
-  errno = 0;
-  const unsigned long parsed = wcstoul(text, &end, 10);
-  if (errno == ERANGE || end == text || *end != L'\0' ||
-      parsed > (std::numeric_limits<unsigned>::max)()) {
-    return 0;
+
+  constexpr auto maximum = (std::numeric_limits<unsigned>::max)();
+  unsigned revision = 0;
+  for (DWORD index = 0; index < length; ++index) {
+    if (text[index] < L'0' || text[index] > L'9')
+      return 0;
+    const auto digit = static_cast<unsigned>(text[index] - L'0');
+    if (revision > (maximum - digit) / 10)
+      return 0;
+    revision = revision * 10 + digit;
   }
-  return static_cast<unsigned>(parsed);
+  return revision;
 }
 
 } // namespace
@@ -366,12 +368,10 @@ State LoadState(const std::filesystem::path &configPath) {
           config_persistence::ConfigFileState::Regular) {
     return state;
   }
-  state.welcomeHandled =
-      GetPrivateProfileIntW(L"guide", L"welcome_handled", 0,
-                            configPath.c_str()) != 0;
-  state.welcomePending =
-      GetPrivateProfileIntW(L"guide", L"welcome_pending", 0,
-                            configPath.c_str()) != 0;
+  state.welcomeHandled = config_persistence::ReadIniBoolean(
+      configPath, L"guide", L"welcome_handled");
+  state.welcomePending = config_persistence::ReadIniBoolean(
+      configPath, L"guide", L"welcome_pending");
   for (size_t index = 0; index < kTopics.size(); ++index) {
     state.readRevisions[index] =
         ReadUnsigned(configPath, L"read_" + std::wstring(kTopics[index].id));

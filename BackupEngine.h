@@ -118,6 +118,13 @@ Result StageValidated7zRestore(const std::filesystem::path &archivePath,
                                void *progressUser,
                                StagedRestore &stagedRestore);
 
+// Check the sealed incoming paths against the final client's Windows path
+// budgets before the caller saves or closes an editor. Commit independently
+// verifies the staged objects, final paths and recovery path before moving.
+[[nodiscard]] Result ValidateStagedRestoreDestination(
+    const StagedRestore &stagedRestore,
+    const std::filesystem::path &currentSitesDir);
+
 // Reports whether this transaction moved the original collection to recovery
 // and left it there, including when installing the replacement fails.
 // The optional outcome is written on return and identifies a recovery owned

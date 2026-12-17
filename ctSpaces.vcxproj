@@ -192,6 +192,7 @@
     <ClInclude Include="NotesFindUi.inl" />
     <ClInclude Include="NotesSpelling.h" />
     <ClInclude Include="NotesSpellingUi.inl" />
+    <ClInclude Include="WebAddress.h" />
     <ClInclude Include="NotesMarkdown.h" />
     <ClInclude Include="NotesMarkdownUi.inl" />
     <ClInclude Include="NotesTextTools.h" />
