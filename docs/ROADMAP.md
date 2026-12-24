@@ -123,7 +123,7 @@ The main launcher remains unchanged. The manager becomes the place for infrequen
 | P1 | Clone profile | Faster setup from a similar existing client | High | Must remove account/session state unless explicitly retained |
 | P1 | Recoverable delete/reset quarantine | Easier undo after destructive actions | Medium | Add retention limits to avoid silent disk growth |
 | P1 | Disk usage and Vacuum preview | Shows what will be removed and space recovered | Medium | Keep logins/history clearly marked as preserved |
-| P1 | Backup retention manager | Makes `_DefBak` and `Sites_PreRestore` understandable | Medium | Never silently remove the newest recovery copy |
+| P1 | Backup retention manager | Identifies `_DefBak`, compact `R0000` to `RFFFF` folders and older `Sites_PreRestore` copies | Medium | Never silently remove the newest recovery copy |
 | P2 | Close All command | Faster end-of-day shutdown | Low | Request normal close and show progress |
 | P2 | System tray quick switcher | Faster access when the launcher is minimized | Medium | Optional, not enabled without user choice |
 | P2 | Better icon fetch | More reliable icons and clearer previews | Medium | Normalize domains, add provider fallback, preview before applying |

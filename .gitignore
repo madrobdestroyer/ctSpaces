@@ -430,6 +430,11 @@ FodyWeavers.xsd
 /VM_HANDOFF/
 /backups/
 /PROJECT_MEMORY.md
+/JUMPBOX_HANDOFF.md
+/TRANSFER.json
+/ctSpaces-transfer.json
+/ctSpaces-evidence.zip
+/ctSpaces-????????.zip
 /TEAMS_ANNOUNCEMENT.md
 
 # Local runtime state and disposable test markers

@@ -1,5 +1,22 @@
 # ctSpaces 6.3 What's New
 
+## 6.3.6.0 client search, profile startup and recovery
+
+- Down and Up now fill in the full name of a matching client. Enter opens
+  that client once. Previously, the launcher could create a client using
+  the partial search text. Escape restores the search and cursor position.
+- Edge, Chrome and Brave profiles can open when another program has a folder
+  open for writing and ctSpaces can safely update the startup settings. A
+  genuine sharing conflict now includes instructions for retrying.
+- Notes keeps adjacent links separate, preserves formatting within a caption
+  and warns about invisible Markdown labels.
+- The launcher checks pasted addresses more consistently and keeps pin and
+  overflow targets inside the visible row.
+- Restore checks incoming paths before closing Notes. Backup and restore
+  failures give more specific information about access and recovery.
+
+See the [update steps and checksums](RELEASE_NOTES_6.3.6.0.md).
+
 ## 6.3.5.0 — backup restore repair
 
 - Fix valid `.7z` backups failing during temporary extraction when the restore

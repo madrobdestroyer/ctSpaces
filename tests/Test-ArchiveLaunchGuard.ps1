@@ -1,6 +1,7 @@
 #requires -Version 7.0
 param([string]$ArtifactDirectory = '', [string]$ProductionSource = '', [switch]$ExpectedBeforeFailure)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'TestSource.ps1')
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not $ArtifactDirectory) { $ArtifactDirectory = Join-Path $root ('build\tests\alg-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
 $artifacts = [IO.Path]::GetFullPath($ArtifactDirectory).TrimEnd([IO.Path]::DirectorySeparatorChar)
@@ -57,7 +58,8 @@ $null = Invoke-Hidden $msbuild @((Join-Path $PSScriptRoot 'ArchiveLaunchGuardTes
 $binary = Join-Path $bin 'ArchiveLaunchGuardTests.exe'; $expectedExit = if ($ExpectedBeforeFailure) { 1 } else { 0 }
 $native = Invoke-Hidden $binary @('--headless', (Join-Path $artifacts 'f')) (Join-Path $artifacts 'native.log') $expectedExit 90000
 $expectedFailures = if ($ExpectedBeforeFailure) { 2 } else { 0 }; $expectedPicker = if ($ExpectedBeforeFailure) { 1 } else { 0 }
-$markers = @("FAILURES=$expectedFailures", "PENDING_BACKUP_SELECTORS=$expectedPicker", "PENDING_RESTORE_PICKERS=$expectedPicker", 'SCENARIOS=4', 'NATIVE_EVENTS=0/0/0', 'FORBIDDEN=0', 'QUEUED_COMMAND_BOUNDARY_ONLY=1', 'VERSION=6.3.5.0')
+$expectedSourceVersion = Get-TestSourceVersion $root
+$markers = @("FAILURES=$expectedFailures", "PENDING_BACKUP_SELECTORS=$expectedPicker", "PENDING_RESTORE_PICKERS=$expectedPicker", 'SCENARIOS=4', 'NATIVE_EVENTS=0/0/0', 'FORBIDDEN=0', 'QUEUED_COMMAND_BOUNDARY_ONLY=1', "VERSION=$expectedSourceVersion")
 foreach ($marker in $markers) { if ($native -notmatch ('(?m)^' + [regex]::Escape($marker) + '\r?$')) { throw ('Archive launch scope missing: ' + $marker) } }
 if ($native -notmatch '(?m)^CHECKS=(\d+)\r?$') { throw 'Archive launch check count missing.' }; $checks = [int]$Matches[1]
 if ($native -notmatch '(?m)^PHYSICAL_FIXTURE_BYTES=(\d+)\r?$') { throw 'Archive launch fixture size missing.' }; $bytes = [long]$Matches[1]

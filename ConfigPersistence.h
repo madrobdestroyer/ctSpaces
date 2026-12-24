@@ -54,7 +54,9 @@ bool MutateIniFileAtomically(const std::filesystem::path &configPath,
 
 // Reuses the same snapshot, ancestor and displaced-file recovery protections
 // for byte-preserving formats. Both the input and staged output are bounded.
-// A missing target is created only when allowCreate is explicitly true.
+// An existing directory writer can coexist on NTFS only while a verified
+// direct child prevents redirection. Delete sharing is never granted on the
+// pinned directories. A missing target is created only when allowCreate is true.
 bool MutateRawFileAtomically(const std::filesystem::path &path,
                              const IniStageMutation &mutation,
                              size_t maximumBytes, bool allowCreate,

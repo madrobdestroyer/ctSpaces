@@ -1,8 +1,21 @@
 # ctSpaces Feature Reference
 
-Applies to ctSpaces 6.3.5.0. The [User Guide](USER_GUIDE.md) explains everyday
-workflows; [release validation](RELEASE_VALIDATION_6.3.5.0.md) records completed
+Applies to ctSpaces 6.3.6.0. The [User Guide](USER_GUIDE.md) explains everyday
+workflows. The [release validation](RELEASE_VALIDATION_6.3.6.0.md) records completed
 checks and known limits. Historical release reports retain their original scope.
+
+## When just one profile reports Windows error 32
+
+An Edge, Chrome or Brave profile may need its startup settings updated while
+other clients are already up to date. Older builds could get stuck at that
+step if a different program had a folder open for writing.
+
+Update to **6.3.6.0**, then reopen the same client with the same browser.
+If Windows still reports a sharing conflict, close the browser for that
+client, wait a few seconds and try again. Leave the client folder and its
+`Preferences` file intact. If it keeps happening, record the full message,
+the selected browser and the four-part file version for support. You can
+omit client names and private paths from a screenshot.
 
 ## Core Purpose
 
@@ -43,7 +56,7 @@ Each new client root carries the v2 client marker and can hold separate `edge`, 
 | Overflow button | Lists hidden client tabs and provides separate show and close commands. |
 | Pinned client shortcut | Clicking opens the client or switches to its existing tab. Dragging reorders visible pins and saves the order. The context menu offers Select, Open, Open copied link, Restore tabs, Create desktop shortcut, and Client Notes. |
 | Pinned overflow | Lists pinned clients beyond the four compact visible shortcuts. Right-click selects a hidden favorite for editing without opening it. |
-| Client combo | Filters existing names by a case insensitive substring without completing or replacing typed text. Explicitly selecting a match fills its full name. Enter runs the primary action for the exact current name. |
+| Client combo | Typing filters names by any substring, ignoring case. Down starts with the first match and Up with the last. Arrow keys and clicks fill in the full name. Escape cancels keyboard navigation. Enter runs Open or Create for the name shown. |
 | Close all | Requests normal closure of tracked client browsers while keeping the launcher open. Delayed or refused closes remain tracked and are not silently forced. |
 | Notes | Opens the selected client's notebook or returns to the remembered notebook without launching a browser. Its independent window has one searchable client picker. |
 | Integrated client logo | Displays the selected client's `client.ico` inside the editable selector; clicking the logo opens the profile folder. |
@@ -307,14 +320,14 @@ ctSpaces includes:
 - Rejects traversal, absolute/device paths, case-insensitive duplicates, links/reparse points, unexpected item types, and unsafe declared sizes before committing extracted data.
 - Extracts into a temporary folder while checking archive integrity, then validates the ctSpaces manifest and profile count.
 - Accepts older ZIP backups through a Windows PowerShell compatibility path and normalizes them into the same staging layout.
-- Moves the current `Sites` folder to `Sites_PreRestore_<timestamp>` before replacement.
+- Keeps the current `Sites` folder under a short name such as `R7A2F` before replacement. Record the recovery path displayed by restore. Older `Sites_PreRestore_<timestamp>` copies remain in place.
 - Attempts rollback if the folder swap fails.
 
 ## Installation And Updates
 
 - Per-user install under `%LOCALAPPDATA%`; administrator rights are not required for the normal path.
 - Optional Start Menu, Desktop, and current-user startup entries.
-- A short display label `6.3`, backed by the current four-part Windows version `6.3.5.0` used for install/update comparisons.
+- A short display label `6.3`, backed by the current four-part Windows version `6.3.6.0` used for install/update comparisons.
 - Newer, same-version, and older external copies have distinct prompts.
 - Updates stage the new executable beside the installed copy and retry replacement.
 - Relaunch waits for the updater process to exit before acquiring the single-instance mutex.

@@ -43,6 +43,9 @@ void StoreFailure(std::wstring *details, const wchar_t *operation,
     return;
   *details = std::format(L"{} (Windows error {}).", operation,
                          error ? error : ERROR_WRITE_FAULT);
+  if (error == ERROR_SHARING_VIOLATION)
+    *details += L" Close any app using this file or folder, wait a moment, "
+                L"and try again.";
 }
 
 bool ReadAll(HANDLE file, std::vector<BYTE> &contents, DWORD &error) {
@@ -73,33 +76,122 @@ struct ConfigSnapshot {
   void Close() { if (file != INVALID_HANDLE_VALUE) CloseHandle(file); file = INVALID_HANDLE_VALUE; }
 };
 
-struct ConfigDirectoryLease {
+struct ConfigPathLease {
   HANDLE file = INVALID_HANDLE_VALUE;
-  ~ConfigDirectoryLease(){if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
+  ConfigPathLease() = default;
+  ConfigPathLease(const ConfigPathLease &) = delete;
+  ConfigPathLease &operator=(const ConfigPathLease &) = delete;
+  ~ConfigPathLease() {
+    if (file != INVALID_HANDLE_VALUE)
+      CloseHandle(file);
+  }
 };
 
-bool PinConfigAncestors(const std::filesystem::path &path,
-                        std::vector<std::unique_ptr<ConfigDirectoryLease>> &leases,
-                        std::wstring *details) {
-  const auto absolute=std::filesystem::absolute(path).lexically_normal();
-  std::filesystem::path part=absolute.root_path();
-  auto pin=[&]() {
-    auto lease=std::make_unique<ConfigDirectoryLease>();
-    lease->file=CreateFileW(part.c_str(),GENERIC_READ,
-        FILE_SHARE_READ,nullptr,OPEN_EXISTING,
-        FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+bool ReadPinnedName(HANDLE handle, std::wstring &name) {
+  // Use the resolved volume path, never the spelling used to open the handle.
+  constexpr DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_GUID;
+  const DWORD size = GetFinalPathNameByHandleW(handle, nullptr, 0, flags);
+  if (!size)
+    return false;
+  name.resize(size);
+  const DWORD length = GetFinalPathNameByHandleW(handle, name.data(), size, flags);
+  if (!length || length >= size)
+    return false;
+  name.resize(length);
+  return true;
+}
+
+// On NTFS a directory must be empty to become a junction. A verified direct
+// child, held without delete sharing, keeps it nonempty even when another
+// handle already has directory write access. Recheck the parent *after*
+// binding the child. A redirected lookup must not authorize a staged write.
+bool VerifyPinnedChild(HANDLE parent, HANDLE child,
+                       const std::filesystem::path &leaf) {
+  wchar_t fileSystem[32]{};
+  std::wstring directory, path;
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (!GetVolumeInformationByHandleW(parent, nullptr, 0, nullptr, nullptr,
+                                     nullptr, fileSystem, std::size(fileSystem)) ||
+      _wcsicmp(fileSystem, L"NTFS") != 0 ||
+      !ReadPinnedName(parent, directory) || !ReadPinnedName(child, path))
+    return false;
+  if (directory.back() != L'\\')
+    directory += L'\\';
+  return path.starts_with(directory) &&
+         CompareStringOrdinal(path.c_str() + directory.size(), -1,
+                              leaf.c_str(), -1, TRUE) == CSTR_EQUAL &&
+         GetFileInformationByHandle(parent, &info) &&
+         (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY |
+                                   FILE_ATTRIBUTE_REPARSE_POINT)) ==
+             FILE_ATTRIBUTE_DIRECTORY;
+}
+
+bool PinConfigAncestors(const std::filesystem::path &configPath,
+                        std::vector<std::unique_ptr<ConfigPathLease>> &leases,
+                        ConfigPathLease &original, std::wstring *details) {
+  const auto absolute = std::filesystem::absolute(configPath).lexically_normal();
+  std::filesystem::path part = absolute.root_path();
+  bool needsChild = false;
+  const auto changed = [&]() {
+    StoreFailure(details, L"The settings folder changed or could not be verified",
+                 ERROR_FILE_INVALID);
+    return false;
+  };
+  const auto pin = [&]() {
+    auto lease = std::make_unique<ConfigPathLease>();
+    const auto open = [&](DWORD sharing) {
+      return CreateFileW(part.c_str(), GENERIC_READ, sharing, nullptr,
+                         OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT |
+                                            FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    };
+    lease->file = open(FILE_SHARE_READ);
+    const bool shared = lease->file == INVALID_HANDLE_VALUE &&
+                        GetLastError() == ERROR_SHARING_VIOLATION;
+    if (shared)
+      lease->file = open(FILE_SHARE_READ | FILE_SHARE_WRITE);
     BY_HANDLE_FILE_INFORMATION info{};
-    if(lease->file==INVALID_HANDLE_VALUE ||
-       !GetFileInformationByHandle(lease->file,&info) ||
-       !(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) ||
-       (info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)) {
-      StoreFailure(details,L"The configuration ancestor could not be protected",GetLastError());
+    if (lease->file == INVALID_HANDLE_VALUE ||
+        !GetFileInformationByHandle(lease->file, &info)) {
+      StoreFailure(details, L"Windows could not secure a folder on the settings path",
+                   GetLastError());
       return false;
     }
-    leases.push_back(std::move(lease));return true;
+    if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        (needsChild && !VerifyPinnedChild(leases.back()->file, lease->file,
+                                          part.filename())))
+      return changed();
+    leases.push_back(std::move(lease));
+    needsChild = shared;
+    return true;
   };
-  if(!pin())return false;
-  for(const auto& component:absolute.relative_path()){part/=component;if(!pin())return false;}
+  if (!pin())
+    return false;
+  for (const auto &component : absolute.parent_path().relative_path()) {
+    part /= component;
+    if (!pin())
+      return false;
+  }
+  if (!needsChild)
+    return true;
+
+  // Bridge the last directory to the delete-on-close sentinel. A missing
+  // file, link or pending rename cannot provide this guarantee.
+  original.file = CreateFileW(absolute.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                              nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT,
+                              nullptr);
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (original.file == INVALID_HANDLE_VALUE ||
+      !GetFileInformationByHandle(original.file, &info)) {
+    StoreFailure(details, L"The existing settings file could not be secured",
+                 GetLastError());
+    return false;
+  }
+  if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY |
+                                FILE_ATTRIBUTE_REPARSE_POINT)) ||
+      info.nNumberOfLinks != 1 ||
+      !VerifyPinnedChild(leases.back()->file, original.file, absolute.filename()))
+    return changed();
   return true;
 }
 
@@ -111,10 +203,10 @@ std::filesystem::path NativeConfigPath(const std::filesystem::path &path) {
 }
 
 bool AllowConfigDirectoryWrites(const std::filesystem::path& path,
-                                ConfigDirectoryLease& original,
+                                ConfigPathLease& original,
                                 std::wstring* details) {
   BY_HANDLE_FILE_INFORMATION before{},after{};
-  ConfigDirectoryLease compatible;
+  ConfigPathLease compatible;
   compatible.file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
       nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr);
   if(compatible.file==INVALID_HANDLE_VALUE || !GetFileInformationByHandle(original.file,&before) ||
@@ -269,7 +361,7 @@ bool NewConfigStageName(const std::filesystem::path &configPath,
 }
 
 bool ProtectConfigDirectoryContents(const std::filesystem::path& representative,
-                                    ConfigDirectoryLease& sentinel,
+                                    ConfigPathLease& sentinel,
                                     std::wstring* details) {
   for(unsigned attempt=0;attempt<32;++attempt) {
     std::filesystem::path candidate;
@@ -672,15 +764,18 @@ static bool MutateFileAtomically(const std::filesystem::path &configPath,
 
   std::lock_guard<std::mutex> lock(g_iniMutationMutex);
 
-  std::vector<std::unique_ptr<ConfigDirectoryLease>> ancestry;
-  if(!PinConfigAncestors(configPath.parent_path(),ancestry,errorDetails))return false;
-  // Native replacement needs write sharing on parent directories. A held,
-  // delete-on-close sentinel keeps this directory nonempty throughout the
-  // transaction, preventing an in-place junction conversion while retaining
-  // compatible directory sharing for normal publication.
-  ConfigDirectoryLease directorySentinel;
-  if(!ProtectConfigDirectoryContents(configPath,directorySentinel,errorDetails))return false;
-  if(!AllowConfigDirectoryWrites(configPath.parent_path(),*ancestry.back(),errorDetails))return false;
+  std::vector<std::unique_ptr<ConfigPathLease>> ancestry;
+  ConfigPathLease directorySentinel;
+  {
+    ConfigPathLease original;
+    if (!PinConfigAncestors(configPath, ancestry, original, errorDetails) ||
+        !ProtectConfigDirectoryContents(configPath, directorySentinel, errorDetails))
+      return false;
+  }
+  // Native replacement needs write sharing. Until publication and recovery
+  // finish, the sentinel and the directory handles keep the path bound.
+  if (!AllowConfigDirectoryWrites(configPath.parent_path(), *ancestry.back(), errorDetails))
+    return false;
 
   DWORD parentError = ERROR_SUCCESS;
   const std::filesystem::path parentPath = configPath.parent_path();
@@ -867,7 +962,8 @@ static bool MutateFileAtomically(const std::filesystem::path &configPath,
     const DWORD error = GetLastError();
     RemoveStageFile(stagedPath,&stageIdentity);
     StoreFailure(errorDetails,
-                 L"The staged configuration could not replace config.ini",
+                 normalizeIni ? L"The staged configuration could not replace config.ini"
+                              : L"Windows could not create the settings file",
                  error);
     return false;
   }
@@ -888,7 +984,7 @@ static bool MutateFileAtomically(const std::filesystem::path &configPath,
     if(error!=ERROR_ALREADY_EXISTS){staged.Close();RemoveStageFile(stagedPath,&stageIdentity);StoreFailure(errorDetails,L"Configuration recovery could not be reserved",error);return false;}
   }
   if(!recoveryReserved){staged.Close();RemoveStageFile(stagedPath,&stageIdentity);StoreFailure(errorDetails,L"Configuration recovery could not be reserved",ERROR_ALREADY_EXISTS);return false;}
-  ConfigDirectoryLease recoveryLease;
+  ConfigPathLease recoveryLease;
   recoveryLease.file=CreateFileW(NativeConfigPath(recoveryDirectory).c_str(),GENERIC_READ,
       FILE_SHARE_READ,nullptr,OPEN_EXISTING,
       FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr);
@@ -900,7 +996,7 @@ static bool MutateFileAtomically(const std::filesystem::path &configPath,
     const DWORD error=GetLastError();staged.Close();RemoveStageFile(stagedPath,&stageIdentity);
     StoreFailure(errorDetails,L"The configuration recovery directory could not be protected",error);return false;
   }
-  ConfigDirectoryLease recoverySentinel;
+  ConfigPathLease recoverySentinel;
   if(!ProtectConfigDirectoryContents(recoveryDirectory/L"previous",recoverySentinel,errorDetails)) {
     staged.Close();RemoveStageFile(stagedPath,&stageIdentity);return false;
   }
@@ -912,7 +1008,7 @@ static bool MutateFileAtomically(const std::filesystem::path &configPath,
   const auto cleanupRecovery=[&]() {
     if(recoverySentinel.file!=INVALID_HANDLE_VALUE){CloseHandle(recoverySentinel.file);recoverySentinel.file=INVALID_HANDLE_VALUE;}
     CloseHandle(recoveryLease.file);recoveryLease.file=INVALID_HANDLE_VALUE;
-    ConfigDirectoryLease bound;
+    ConfigPathLease bound;
     bound.file=CreateFileW(NativeConfigPath(recoveryDirectory).c_str(),DELETE|FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr);
     BY_HANDLE_FILE_INFORMATION identity{};
@@ -961,7 +1057,11 @@ static bool MutateFileAtomically(const std::filesystem::path &configPath,
   }
   if(!published && previousRead && previous.missing && installedRead && SameConfigSnapshot(expected,installed)) {
     installed.Close();current.Close();DeleteMatchingConfigSnapshot(stagedPath,staged);cleanupRecovery();
-    StoreFailure(errorDetails,L"The staged configuration could not replace config.ini",publicationError);return false;
+    StoreFailure(errorDetails,
+                 normalizeIni ? L"The staged configuration could not replace config.ini"
+                              : L"Windows could not replace the settings file",
+                 publicationError);
+    return false;
   }
   // Its publication guard is no longer needed. In a partial native failure
   // this original object may now be the replacement source for recovery;

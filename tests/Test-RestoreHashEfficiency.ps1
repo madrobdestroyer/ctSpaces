@@ -5,6 +5,7 @@ param(
     [string]$ArtifactDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'TestSource.ps1')
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not $ArtifactDirectory) {
     $ArtifactDirectory = Join-Path $root ('build\tests\rhe-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -136,7 +137,7 @@ $result = [ordered]@{
     FocusedBaselineMedianSeconds = $largeBeforeSeconds; FocusedOptimizedMedianSeconds = $largeAfterSeconds
     Headless = $true; NoGuiBrowserNetworkClipboardOrDeviceInput = $true
     FixturesRetained = $true; Fixture = $fixture; SourceFencePassed = $true
-    Version = '6.3.5.0'; Published = $false; ProductionScale30GiBClaim = $false
+    Version = (Get-TestSourceVersion $root); Published = $false; ProductionScale30GiBClaim = $false
     Binary = $binary; BinarySha256 = (Get-FileHash -LiteralPath $binary).Hash
     Log = (Join-Path $artifacts 'native.log'); LogSha256 = (Get-FileHash -LiteralPath (Join-Path $artifacts 'native.log')).Hash
     SourceHashes = $sourceBefore

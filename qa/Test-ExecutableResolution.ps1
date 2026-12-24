@@ -57,8 +57,18 @@ Reject { Resolve-RetainedExecutable -Workspace $fixture } 'tampered selected EXE
 Reject { Resolve-RetainedExecutable -Workspace $fixture } 'malformed local retention is rejected' 'JSON'
 Need ((Resolve-RetainedExecutable -Workspace $fixture -ExePath $other.Path) -eq $other.Path) 'Explicit path unexpectedly used local retention.'
 $checks.Add('explicit candidate does not depend on local retention being present or valid')
+$server=Join-Path $fixture 'build\server'
+[IO.Directory]::CreateDirectory($server) | Out-Null
+$serverManifest=Join-Path $server 'retention.json'
+$plan.Version='6.3.6.0'
+$plan | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $serverManifest -Encoding utf8NoBOM
+Need ((Resolve-RetainedExecutable -Workspace $fixture) -eq $selected.Path) 'Stale workstation manifest won.'
+$checks.Add('server-local manifest selects the verified new release over a stale workstation record')
+$plan.Version='6.3.6'
+$plan | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $serverManifest -Encoding utf8NoBOM
+Reject { Resolve-RetainedExecutable -Workspace $fixture } 'invalid server version fails closed' 'Unexpected retention manifest'
 $actual=& (Join-Path $PSScriptRoot 'Resolve-Executable.ps1')
-$localManifest=Join-Path $root 'build\retained\retention.json'
+$localManifest=Get-RetentionManifestPath $root
 if (Test-Path -LiteralPath $localManifest) {
     $expected=Read-Retention $localManifest $root
     Need ($actual -eq $expected.Data.Current.Exe.Path -and

@@ -123,11 +123,18 @@ static void Seed(const wchar_t*leaf){
  unknownProcesses=swapDuringProbe=collisionDuringCreate=swapDuringProcessCreate=swapAttempted=swapSucceeded=collisionHit=processCreateHit=false;
  swapAfterDirectoryCreation=reservationSwapHit=false;
 }
-static void AwaitWorkerCompletionBeforeJoin(){
- const ULONGLONG deadline=GetTickCount64()+10000;
- while(g_isLaunchInFlight.load()&&GetTickCount64()<deadline)Sleep(1);
- Check(!g_isLaunchInFlight.load(),"Actual launch worker releases in-flight state before StopLaunchWorker joins or resets it");
- StopLaunchWorker();
+static void AwaitWorkerCompletionBeforeJoin() {
+  // A full starter extraction can take more than ten seconds on busy disks.
+  // Wait on the actual worker, then inspect its flag before StopLaunchWorker
+  // can clear it. A completed worker that forgot to clear the flag fails now.
+  const auto start = GetTickCount64();
+  const bool finished = g_launchThread.joinable() &&
+      WaitForSingleObject(g_launchThread.native_handle(), 60000) == WAIT_OBJECT_0;
+  std::cout << "TRANSIENT_WORKER finished=" << finished
+            << " elapsed_ms=" << GetTickCount64() - start << '\n';
+  Check(finished && !g_isLaunchInFlight.load(),
+        "Actual launch worker releases in-flight state before StopLaunchWorker joins or resets it");
+  StopLaunchWorker();
 }
 static void CleanupCases(){
  for(const wchar_t*leaf:{L"Temp",L"Default"}){

@@ -1,6 +1,7 @@
 #requires -Version 7.0
 param([string]$ArtifactDirectory = '')
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'TestSource.ps1')
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not $ArtifactDirectory) { $ArtifactDirectory = Join-Path $root ('build\tests\bc-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
 $artifacts = [IO.Path]::GetFullPath($ArtifactDirectory).TrimEnd([IO.Path]::DirectorySeparatorChar)
@@ -56,6 +57,7 @@ $binary = Join-Path $bin 'BackupCapacityTests.exe'
 $native = Invoke-Hidden $binary @('--headless') (Join-Path $artifacts 'native.log') 60000
 if ($native -notmatch '(?m)^CHECKS=(\d+)\r?$') { throw 'Capacity check count was missing.' }
 $checks = [int]$Matches[1]
-if ($checks -ne 27 -or $native -notmatch '(?m)^UNEXPECTED_FAILURES=0\r?$' -or $native -notmatch '(?m)^PHYSICAL_PAYLOAD_BYTES=0\r?$' -or $native -notmatch '(?m)^SYNTHETIC_THIRTY_GIB_CHECKED=1\r?$' -or $native -notmatch '(?m)^VERSION=6\.3\.5\.0\r?$') { throw 'The complete metadata-only capacity scope was not confirmed.' }
-[ordered]@{Passed = $true; Version = '6.3.5.0'; Checks = $checks; PhysicalPayloadBytes = 0; MetadataOnly = $true; Scope = 'Actual restore capacity arithmetic with mocked caller-available/total-free space; 4/30/256 GiB, production item limits, exact thresholds and native errors'; ArithmeticOverflowBranchCovered = $false; OutOfRangeTotalsRejectedByPriorCaps = $true; SourceFencePassed = $true; Headless = $true; Binary = $binary; BinarySha256 = (Get-FileHash -LiteralPath $binary).Hash; Log = (Join-Path $artifacts 'native.log'); SourceHashes = $sources} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $artifacts 'result.json')
+$expectedSourceVersion = Get-TestSourceVersion $root
+if ($checks -ne 27 -or $native -notmatch '(?m)^UNEXPECTED_FAILURES=0\r?$' -or $native -notmatch '(?m)^PHYSICAL_PAYLOAD_BYTES=0\r?$' -or $native -notmatch '(?m)^SYNTHETIC_THIRTY_GIB_CHECKED=1\r?$' -or $native -notmatch ('(?m)^VERSION=' + [regex]::Escape($expectedSourceVersion) + '\r?$')) { throw 'The complete metadata-only capacity scope was not confirmed.' }
+[ordered]@{Passed = $true; Version = $expectedSourceVersion; Checks = $checks; PhysicalPayloadBytes = 0; MetadataOnly = $true; Scope = 'Actual restore capacity arithmetic with mocked caller-available/total-free space; 4/30/256 GiB, production item limits, exact thresholds and native errors'; ArithmeticOverflowBranchCovered = $false; OutOfRangeTotalsRejectedByPriorCaps = $true; SourceFencePassed = $true; Headless = $true; Binary = $binary; BinarySha256 = (Get-FileHash -LiteralPath $binary).Hash; Log = (Join-Path $artifacts 'native.log'); SourceHashes = $sources} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $artifacts 'result.json')
 Write-Output $native

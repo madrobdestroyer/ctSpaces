@@ -101,6 +101,103 @@ std::string ReadFile(const fs::path &path) {
           std::istreambuf_iterator<char>()};
 }
 
+class FolderHandle {
+public:
+  FolderHandle(const fs::path &path, DWORD access, DWORD share)
+      : handle_(CreateFileW(path.c_str(), access, share, nullptr, OPEN_EXISTING,
+                            FILE_FLAG_BACKUP_SEMANTICS |
+                                FILE_FLAG_OPEN_REPARSE_POINT, nullptr)) {
+    if (handle_ == INVALID_HANDLE_VALUE)
+      throw std::runtime_error("Cannot hold the synthetic profile directory");
+  }
+  ~FolderHandle() { CloseHandle(handle_); }
+  FolderHandle(const FolderHandle &) = delete;
+  FolderHandle &operator=(const FolderHandle &) = delete;
+private:
+  HANDLE handle_;
+};
+
+void TestStartupFolderSharing(const fs::path &directory) {
+  constexpr DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+  const auto sites = directory / L"Sites";
+  const auto alpha = sites / L"Alpha \u65e5" / L"Chrome" / L"Default";
+  const auto beta = sites / L"Beta" / L"Chrome" / L"Default";
+  fs::create_directories(alpha);
+  fs::create_directories(beta);
+  const auto prefs = alpha / L"Preferences";
+  const auto other = beta / L"Preferences";
+  const std::string initial =
+      R"({"session":{"restore_on_startup":5},"profile":{"exit_type":"Crashed","exited_cleanly":false},"keep":42})";
+  const std::string updated =
+      R"({"session":{"restore_on_startup":1},"profile":{"exit_type":"Normal","exited_cleanly":true},"keep":42})";
+  const auto seed = [](const fs::path &p, const std::string &bytes) {
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    if (!(out << bytes)) throw std::runtime_error("Cannot seed startup test");
+  };
+  seed(other, initial);
+  std::wstring details;
+  for (const auto &folder : {alpha, alpha.parent_path(),
+                             alpha.parent_path().parent_path(), sites}) {
+    seed(prefs, initial);
+    // The launcher's initial namespace check permits shared directory writers.
+    // Only Alpha needs a preference change during this launch.
+    FolderHandle observer(folder, FILE_ADD_FILE, share);
+    FolderHandle launcher(folder, FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE);
+    if (folder == alpha) {
+      Expect(UpdateStartupPreferencesFile(other, true, true, &details) ==
+                 FileUpdateResult::updated && ReadFile(other) == updated,
+             "an open folder in Alpha does not block Beta");
+    }
+    const auto result = UpdateStartupPreferencesFile(prefs, true, true, &details);
+    if (!details.empty()) std::wcerr << L"Folder sharing: " << details << L'\n';
+    Expect(result == FileUpdateResult::updated && details.empty(),
+           "a compatible folder writer does not block a startup edit");
+    Expect(ReadFile(prefs) == updated && ReadFile(other) == updated,
+           "only the affected startup keys change in the correct profile");
+    Expect(UpdateStartupPreferencesFile(prefs, true, true, &details) ==
+               FileUpdateResult::unchanged && details.empty(),
+           "a second launch skips an unchanged preferences write");
+    Expect(std::distance(fs::directory_iterator(alpha), fs::directory_iterator{}) == 1,
+           "no staging, guard or recovery siblings remain");
+  }
+
+  seed(prefs, initial);
+  {
+    FolderHandle parent(alpha.parent_path(), FILE_ADD_SUBDIRECTORY, share);
+    FolderHandle leaf(alpha, GENERIC_WRITE, share);
+    Expect(UpdateStartupPreferencesFile(prefs, true, true, &details) ==
+               FileUpdateResult::updated && ReadFile(prefs) == updated,
+           "simultaneous compatible directory writers allow startup");
+    using namespace browser_preferences;
+    for (const auto browser : {TabLayoutBrowser::Chrome, TabLayoutBrowser::Edge,
+                               TabLayoutBrowser::Brave}) {
+      Expect(UpdateTabLayoutPreferencesFile(prefs, browser, true, &details) ==
+                 FileUpdateResult::updated && details.empty(),
+             "tab layout publication also tolerates compatible folder writers");
+    }
+    Expect(ReadFile(other) == updated, "layout edits leave the other profile alone");
+  }
+
+  seed(prefs, initial);
+  {
+    FolderHandle pendingRename(alpha, DELETE, share);
+    Expect(UpdateStartupPreferencesFile(prefs, true, true, &details) ==
+               FileUpdateResult::io_error && ReadFile(prefs) == initial,
+           "a pending folder rename still blocks publication");
+    Expect(details.find(L"Windows error 32") != std::wstring::npos &&
+               details.find(L"try again") != std::wstring::npos,
+           "a real sharing conflict explains how to retry");
+    Expect(std::distance(fs::directory_iterator(alpha), fs::directory_iterator{}) == 1,
+           "a refused edit leaves the profile untouched");
+  }
+  Expect(UpdateStartupPreferencesFile(prefs, true, true, &details) ==
+             FileUpdateResult::updated && details.empty() && ReadFile(prefs) == updated,
+         "a clean retry succeeds after a real conflict is released");
+  std::cout << "Startup folder sharing: two profiles, four path levels, "
+               "simultaneous writers, three layouts, refusal and retry\n";
+}
+
 void TestBoundedStartupStageNames(const fs::path &directory) {
   const std::string original =
       "{\"session\":{\"restore_on_startup\":5},\"keep\":\"external bytes\"}";
@@ -339,6 +436,7 @@ int wmain(int argc, wchar_t **argv) {
   const fs::path sizeBoundary = tempDirectory / L"size-boundary";
   fs::create_directory(sizeBoundary);
   TestStartupOutputSizeBoundary(sizeBoundary);
+  TestStartupFolderSharing(tempDirectory);
   TestBoundedStartupStageNames(tempDirectory);
   const fs::path preferences = tempDirectory / L"Preferences";
   {

@@ -1,8 +1,29 @@
 # ctSpaces User Guide
 
-Applies to ctSpaces 6.3.5.0. See the [release notes](../RELEASE_NOTES_6.3.5.0.md)
-and [release validation](RELEASE_VALIDATION_6.3.5.0.md) for this release's changes,
+Applies to ctSpaces 6.3.6.0. See the [release notes](../RELEASE_NOTES_6.3.6.0.md)
+and [release validation](RELEASE_VALIDATION_6.3.6.0.md) for this release's changes,
 completed checks and known limits.
+
+## When just one profile reports Windows error 32
+
+An Edge, Chrome or Brave profile may need its startup settings updated while
+other clients are already up to date. Older builds could get stuck at that
+step if a different program had a folder open for writing.
+
+Update to **6.3.6.0**, then reopen the same client with the same browser.
+If Windows still reports a sharing conflict, close the browser for that
+client, wait a few seconds and try again. Leave the client folder and its
+`Preferences` file intact. If it keeps happening, record the full message,
+the selected browser and the four-part file version for support. You can
+omit client names and private paths from a screenshot.
+
+## Links in Notes
+
+Adjacent captions remain separate even when they point to the same web
+address. Changing a word's formatting inside a caption keeps the link
+together. When importing Markdown, review warnings about empty or invisible
+labels and correct them in the source. You can edit an existing address if
+it no longer passes validation.
 
 ## What ctSpaces Does
 
@@ -51,8 +72,9 @@ A brand-new client/browser slot does not restore the Default editor's old tabs o
 
 ## Open An Existing Client
 
-1. Select the client from the list.
-2. Select `Open` or press Enter.
+1. Type part of the name and press **Down**, or click a matching client.
+2. Check that the full name appears and the button reads **Open**.
+3. Press **Enter** or select **Open**.
 
 Existing standard clients request their previous browser session by default, so tabs from their last normal shutdown can reopen. The browser ultimately decides what can be restored.
 
@@ -62,7 +84,16 @@ Only one instance of the same client/browser pair can be opened through one ctSp
 
 Type any part of a client name in the Client field. Matching is not case sensitive. For example, `cme` matches `Acme`, `Acme West`, and `North Acme`. Archived clients remain hidden from this list.
 
-Choose a result with the mouse or arrow keys and confirm your selection to fill its full name. Dismissing the list does not change your typed name. If you intend to create `Acme New`, type that complete name and use Create or Enter. The existing `Acme` client will not replace it.
+Press **Down** to fill in the first match. **Down** again moves to the next
+match. **Up** moves back. If you start with **Up**, the last match appears.
+You can also click a name. **Enter** opens the client shown in the field.
+Press **Escape** while using the arrows to restore `cme` and the original
+cursor position.
+
+If the button reads **Create**, pressing **Enter** can create a new client
+with the text in the field. To create `Acme New`, type the full new name
+and choose **Create**. The update leaves any profiles created by an earlier
+version in place.
 
 ## Client Notes
 
@@ -382,7 +413,7 @@ Do not sign into a real client account while editing the Default profile. Accoun
 
 Backup is blocked if a selected client's browser is using its profile, or if relevant process inspection is uncertain. The selection applies to this backup only; it does not delete, archive, or change any client's data.
 
-The default filename includes the date and time. Each selected client includes its Notes and full browser profile data, including caches and stored site data. A few clients can therefore contain many files and take time to back up. The progress window identifies scanning, compression, source rechecking, archive integrity verification, and final saving. Compression and verification have their own percentages; scanning shows the number of items and bytes found. Elapsed time is shown while reports arrive.
+The default filename includes the date and time. The backup includes each selected client’s Notes and any existing browser profile data, including caches and stored site data. You can select clients that have only Notes. A few clients can therefore contain many files and take time to back up. The progress window identifies scanning, compression, source rechecking, archive integrity verification, and final saving. Compression and verification show separate percentages. Scanning shows the number of items and bytes found. Elapsed time is shown while reports arrive.
 
 ctSpaces writes to a temporary file, verifies the selected client list, manifest, and archive integrity, and only then places the verified backup at the selected location. An existing destination stays intact if creation or validation fails. Backups may contain sensitive client browser data. Store them appropriately.
 
@@ -394,7 +425,7 @@ ctSpaces writes to a temporary file, verifies the selected client list, manifest
 
 Restore is blocked if ctSpaces detects any supported browser process using a profile below `Sites`, or if a relevant process cannot be inspected reliably.
 
-Before replacing the current `Sites` folder, ctSpaces checks the archive paths and size, extracts into a staging folder, verifies the embedded manifest and profile count, and moves the current data to a timestamped `Sites_PreRestore_...` safety folder. A damaged or invalid backup never replaces the current `Sites` folder.
+Before replacing the current `Sites` folder, ctSpaces checks the archive paths and size, extracts into a staging folder, verifies the embedded manifest and profile count, and moves the current data to a recovery folder such as `R7A2F`. Record the exact path that ctSpaces shows. The name does not give the date. Older `Sites_PreRestore_...` folders remain available. A damaged or invalid backup never replaces the current `Sites` folder.
 
 Restore replaces the active client collection with the clients in the backup; it does not merge collections. If you left clients out of that backup, those clients will be absent from the restored active list. Their current data remains in the pre-restore safety folder with the rest of the previous collection. The confirmation explains this before restore starts.
 

@@ -1,7 +1,9 @@
 // Both real browser preference adapters use the shared native publisher.
 // Every file belongs to this process-private fixture; no HWND, browser, shell,
 // clipboard, device input or production data directory is accessed.
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include "RetainedFixture.h"
 #include "../BrowserPreferencesJson.h"
@@ -48,7 +50,83 @@ static void PublicationAttack(const fs::path &live,const fs::path &auxiliary,Bou
 }
 struct HookReset {~HookReset(){config_persistence::SetIniPublicationHookForTest(nullptr,nullptr);}};
 
-static void AdapterCases(const fs::path &base,bool firefox){
+class SharedDirectoryWriter {
+  HANDLE handle_ = INVALID_HANDLE_VALUE;
+public:
+  SharedDirectoryWriter(const fs::path &directory, bool active) {
+    if (active) {
+      handle_ = CreateFileW(directory.c_str(), FILE_ADD_FILE,
+          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+          OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+          nullptr);
+      if (handle_ == INVALID_HANDLE_VALUE)
+        throw std::runtime_error("Cannot hold a private folder open");
+    }
+  }
+  ~SharedDirectoryWriter() {
+    if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);
+  }
+  SharedDirectoryWriter(const SharedDirectoryWriter &) = delete;
+  SharedDirectoryWriter &operator=(const SharedDirectoryWriter &) = delete;
+};
+
+// Request delete access only. No rename or deletion is issued.
+static DWORD DirectoryDeleteAccess(const fs::path &directory) {
+  HANDLE handle = CreateFileW(directory.c_str(), DELETE,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+      nullptr);
+  if (handle == INVALID_HANDLE_VALUE) return GetLastError();
+  CloseHandle(handle);
+  return ERROR_SUCCESS;
+}
+
+static void SharedDirectoryCases(const fs::path &base) {
+  using config_persistence::MutateRawFileAtomically;
+  const auto parent = base / L"shared";
+  const auto directory = parent / L"Default";
+  const auto target = directory / L"Preferences";
+  fs::create_directories(directory);
+  if (!Write(target, "before")) throw std::runtime_error("Cannot seed shared settings");
+  SharedDirectoryWriter parentWriter(parent, true), leafWriter(directory, true);
+  const auto accessible = [&] {
+    return DirectoryDeleteAccess(parent) == ERROR_SUCCESS &&
+           DirectoryDeleteAccess(directory) == ERROR_SUCCESS;
+  };
+  Check(accessible(), "Other writers permit directory delete access before the transaction");
+  std::wstring details;
+  const bool saved = MutateRawFileAtomically(target, [&](const fs::path &stage, std::wstring &) {
+    Check(DirectoryDeleteAccess(parent) == ERROR_SHARING_VIOLATION,
+          "The parent cannot be renamed while the transaction shares directory writes");
+    Check(DirectoryDeleteAccess(directory) == ERROR_SHARING_VIOLATION,
+          "The target folder cannot be renamed during the staged write");
+    return Write(stage, "after");
+  }, 64, false, &details);
+  Check(saved && details.empty() && Read(target) == "after",
+        "The protected write commits in the original directory");
+  Check(accessible(), "Both directory leases release after publication");
+
+  bool invoked = false;
+  const auto unexpected = [&](const fs::path &, std::wstring &) {
+    invoked = true;
+    return false;
+  };
+  const auto missing = directory / L"missing";
+  Check(!MutateRawFileAtomically(missing, unexpected, 64, true, &details) &&
+            !invoked && !fs::exists(missing) && !details.empty(),
+        "A missing target cannot anchor a folder held open for writing");
+  const auto second = base / L"alternate";
+  fs::create_hard_link(target, second);
+  Check(!MutateRawFileAtomically(target, unexpected, 64, false, &details) &&
+            !invoked && Read(target) == "after" && Read(second) == "after" &&
+            !details.empty(),
+        "A multiply linked target cannot anchor a shared folder or change another file");
+  Check(accessible() &&
+            std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 1,
+        "Refusals leave no pinned handles or staging artifacts");
+}
+
+static void AdapterCases(const fs::path &base,bool firefox,bool shared){
   const std::string original=firefox?
       "// Preserve raw bytes \xe2\x80\x94 \xe6\x97\xa5\nuser_pref(\"keep\", \"ORIGINAL WORK\");\nuser_pref(\"browser.startup.page\", 1);\n":
       "{\"keep\":\"ORIGINAL WORK \xe2\x80\x94 \xe6\x97\xa5\",\"session\":{\"restore_on_startup\":5}}\r\n";
@@ -58,6 +136,7 @@ static void AdapterCases(const fs::path &base,bool firefox){
     fs::create_directories(directory);
     const auto live=directory/(firefox?L"user.js":L"Preferences");
     if(!Write(live,original))throw std::runtime_error("Cannot seed private browser publication fixture");
+    SharedDirectoryWriter observer(directory, shared);
     Attack attack;attack.mode=mode;
     attack.first=firefox?"user_pref(\"keep\", \"NEWER EXTERNAL WORK\");\n":"{\"keep\":\"NEWER EXTERNAL WORK\"}";
     attack.second=firefox?"user_pref(\"keep\", \"SECOND EXTERNAL WORK\");\n":"{\"keep\":\"SECOND EXTERNAL WORK\"}";
@@ -118,7 +197,13 @@ static void CreationAndLimitCases(const fs::path &base){
 int wmain(int argc,wchar_t **argv){try{
   if(argc!=2)return 2;std::cout<<std::unitbuf;
   const auto base=retained_fixture::CreateRoot(fs::absolute(fs::path(argv[1])),L"startup-publication");
-  AdapterCases(base,false);AdapterCases(base,true);CreationAndLimitCases(base);
+  for (bool shared : {false, true}) {
+    const auto group = base / (shared ? L"observer" : L"ordinary");
+    AdapterCases(group, false, shared);
+    AdapterCases(group, true, shared);
+  }
+  CreationAndLimitCases(base);
+  SharedDirectoryCases(base);
   std::cout<<"Startup preference publication: "<<checks<<" checks, "<<scenarios<<" adapter scenarios, "<<failures<<" failures; actual HWND/input/foreground/clipboard/browser/network=0.\n";
   return failures?1:0;
 }catch(const std::exception &error){std::cerr<<"Startup preference publication setup failed: "<<error.what()<<'\n';return 2;}}

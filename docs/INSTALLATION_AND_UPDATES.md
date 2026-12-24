@@ -1,6 +1,6 @@
 # Installation And Updates
 
-Applies to ctSpaces 6.0.
+Applies to ctSpaces 6.3.6.0.
 
 ## Requirements
 
@@ -40,15 +40,23 @@ Client profiles are stored in the same Local AppData tree whether the executable
 | Desktop shortcut | Current user's Desktop as `ctSpaces.lnk` |
 | Optional startup entry | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\ctSpaces` |
 
-## Install A Newer Version
+## Update from an earlier version
 
-1. Close all ctSpaces client browser windows.
-2. Close the ctSpaces launcher.
-3. Run the newer `ctSpaces.exe`.
-4. Confirm `Update ctSpaces`.
-5. The updater replaces the installed copy and relaunches it.
+1. Save your work and close the client browser windows.
+2. Exit ctSpaces, including the tray launcher if it is still running.
+3. Download [ctSpaces6.3.6.0.zip](https://github.com/madrobdestroyer/ctSpaces/releases/download/v6.3.6.0/ctSpaces6.3.6.0.zip)
+   and extract the ZIP.
+4. Run `ctSpaces.exe` and select **Yes** in the **Update ctSpaces** prompt.
+5. After the launcher restarts, check the file version in Windows if you need
+   to confirm the update. The short label remains **6.3**.
 
 The update process changes the executable and may update the shared new-client starter template. It does not replace existing `Sites\<ClientName>` containers or move legacy Chromium data into new browser slots.
+
+If you ran a preview of 6.3.6.0, compare the file with the
+[release checksums](../RELEASE_NOTES_6.3.6.0.md#sha-256). If the installed
+file differs, run the verified download and choose **Yes** in **Replace
+Installed Copy**. After the update, typing part of a client name and
+pressing **Down** should fill in the full name before you press **Enter**.
 
 ### Why Closing Matters
 
@@ -59,7 +67,8 @@ Windows cannot replace an executable that is still held open. Antivirus scanning
 | Prompt | Meaning |
 |---|---|
 | Update the installed copy | The external executable is newer. |
-| Replace Installed Copy | Both files report the same version, but you are running a different physical copy. |
+| Replace Installed Copy | The copies have the same version or only the running version is readable. Review the prompt before replacing the installed file. |
+| Run Once when the running version is unreadable | Run this copy once or exit. The installed copy is preserved. |
 | Run this newer copy once | Use the external build without changing the installed executable. |
 | Run this older copy once | The installed app is newer; launch the older external build only for troubleshooting. |
 | ctSpaces Is Open | Another launcher instance is still active or Windows is still finishing shutdown. |

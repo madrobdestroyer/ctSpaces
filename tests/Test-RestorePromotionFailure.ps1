@@ -1,6 +1,7 @@
 #requires -Version 7.0
 param([string]$ArtifactDirectory = '')
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'TestSource.ps1')
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not $ArtifactDirectory) { $ArtifactDirectory = Join-Path $root ('build\tests\rpf-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
 $artifacts = [IO.Path]::GetFullPath($ArtifactDirectory).TrimEnd([IO.Path]::DirectorySeparatorChar)
@@ -64,7 +65,8 @@ if ($native -notmatch '(?m)^CHECKS=(\d+)\r?$') { throw 'Restore lifecycle check 
 $checks = [int]$Matches[1]
 if ($native -notmatch '(?m)^PHYSICAL_FIXTURE_BYTES=(\d+)\r?$') { throw 'Restore lifecycle fixture size was missing.' }
 $bytes = [long]$Matches[1]
-$markers = @('ORDINARY_VALID_ARCHIVES=1', 'VERSION=6.3.5.0', 'CASES=3', 'UNEXPECTED_FAILURES=0', 'REGRESSION_PASSED=1',
+$expectedSourceVersion = Get-TestSourceVersion $root
+$markers = @('ORDINARY_VALID_ARCHIVES=1', "VERSION=$expectedSourceVersion", 'CASES=3', 'UNEXPECTED_FAILURES=0', 'REGRESSION_PASSED=1',
  'CASE=0 POST_PROMOTION_READ_FAULT=1 ORIGINAL_MOVES=1 PROMOTIONS=1 PAYLOAD_RETURNS=1 ORIGINAL_RETURNS=1',
  'CASE=1 POST_PROMOTION_READ_FAULT=1 ORIGINAL_MOVES=1 PROMOTIONS=1 PAYLOAD_RETURNS=0 ORIGINAL_RETURNS=0',
  'CASE=2 POST_PROMOTION_READ_FAULT=1 ORIGINAL_MOVES=1 PROMOTIONS=1 PAYLOAD_RETURNS=1 ORIGINAL_RETURNS=0')
@@ -72,5 +74,5 @@ foreach ($marker in $markers) { if ($native -notmatch ('(?m)^' + [regex]::Escape
 if ($checks -ne 52 -or $bytes -gt 2MB -or $bytes -le 0) { throw 'Restore promotion failure assertion count or fixture byte budget was not confirmed.' }
 $oldSeal=[regex]::Match($native,'(?m)^OLD_SEAL_STALE=([01]) GUARD_CALLS=([01])\r?$')
 if(-not $oldSeal.Success){throw 'Old seal behavior was not reported.'}
-[ordered]@{Passed = $true; Version = '6.3.5.0'; Checks = $checks; Cases = 3; PhysicalFixtureBytes = $bytes; FixtureBudgetBytes = 2MB; Scope = 'Ordinary valid-backup installed-verification read failure after both actual forward renames, exact rollback, occupied staging/live ownership races, old-seal validation and fresh-stage retry'; NativeFaultInjection = 'One ERROR_READ_FAULT only on the exact installed payload identity; ordinary CREATE_NEW competing directories'; NativeBoundaryTranslationUnits = @('BackupEngine.cpp'); MalformedArchives = $false; SourceFencePassed = $true; Headless = $true; NoGuiBrowserNetworkClipboardDeviceInput = $true; Fixture = $fixture; FixturesRetained = $true; OldSealStaleAfterRollback = ($oldSeal.Groups[1].Value -eq '1'); OldSealProbeGuardCalls = [int]$oldSeal.Groups[2].Value; ProductionSourceEdited = $false; Binary = $binary; BinarySha256 = (Get-FileHash -LiteralPath $binary).Hash; Log = (Join-Path $artifacts 'native.log'); LogSha256 = (Get-FileHash -LiteralPath (Join-Path $artifacts 'native.log')).Hash; SourceHashes = $sources} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $artifacts 'result.json')
+[ordered]@{Passed = $true; Version = $expectedSourceVersion; Checks = $checks; Cases = 3; PhysicalFixtureBytes = $bytes; FixtureBudgetBytes = 2MB; Scope = 'Ordinary valid-backup installed-verification read failure after both actual forward renames, exact rollback, occupied staging/live ownership races, old-seal validation and fresh-stage retry'; NativeFaultInjection = 'One ERROR_READ_FAULT only on the exact installed payload identity; ordinary CREATE_NEW competing directories'; NativeBoundaryTranslationUnits = @('BackupEngine.cpp'); MalformedArchives = $false; SourceFencePassed = $true; Headless = $true; NoGuiBrowserNetworkClipboardDeviceInput = $true; Fixture = $fixture; FixturesRetained = $true; OldSealStaleAfterRollback = ($oldSeal.Groups[1].Value -eq '1'); OldSealProbeGuardCalls = [int]$oldSeal.Groups[2].Value; ProductionSourceEdited = $false; Binary = $binary; BinarySha256 = (Get-FileHash -LiteralPath $binary).Hash; Log = (Join-Path $artifacts 'native.log'); LogSha256 = (Get-FileHash -LiteralPath (Join-Path $artifacts 'native.log')).Hash; SourceHashes = $sources} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $artifacts 'result.json')
 Write-Output $native

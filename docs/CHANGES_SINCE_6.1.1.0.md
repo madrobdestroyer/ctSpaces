@@ -1,7 +1,12 @@
 # What's changed since ctSpaces 6.1.1.0
 
-**For coworkers updating to 6.3.5.0:** this covers all changes since the last
-version shared with the team, rather than just the latest patch.
+This guide covers updates from 6.1.1.0 through **6.3.6.0**.
+
+The [6.3.6.0 release](../RELEASE_NOTES_6.3.6.0.md) fixes a problem that could
+keep one Edge, Chrome or Brave client from opening with Windows error 32.
+Down and Up now show the full name of the selected match before Enter opens it.
+Notes keeps adjacent links separate. The launcher checks pasted addresses,
+and restore verifies destination paths before moving any client data.
 
 The 6.3.5.0 patch fixes valid backups failing at longer temporary restore paths,
 improves extraction diagnostics and safely handles an extraction allocation
@@ -82,6 +87,6 @@ format that 6.1.1.0 cannot read. Keep a backup before downgrading.
 
 Edge, Chrome, Brave and Firefox are supported application choices, not a promise
 that every browser/version/policy has been tested. See the
-[release validation](RELEASE_VALIDATION_6.3.5.0.md) for actual browser checks and
+[release validation](RELEASE_VALIDATION_6.3.6.0.md) for the tested conditions and
 limits, and the [user guide](USER_GUIDE.md) for instructions. Notes are local and
 unencrypted; ctSpaces is not a security sandbox or a cloud-sync service.

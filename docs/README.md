@@ -1,6 +1,6 @@
 # ctSpaces Documentation
 
-These documents describe ctSpaces **6.3.5.0** on the `cpp` branch. Start with the
+These documents describe ctSpaces **6.3.6.0** on the `cpp` branch. Start with the
 [current project handoff](PROJECT_HANDOFF.md) for release identity, local review
 paths, tested coverage, known limitations, standing decisions and continuation
 instructions. Versioned local review reports describe their historical binaries.
@@ -19,6 +19,8 @@ instructions. Versioned local review reports describe their historical binaries.
 ## For Maintainers
 
 - [Current Project Handoff](PROJECT_HANDOFF.md): start here before continuing work; current release, evidence, boundaries, product decisions and housekeeping receipts.
+- [6.3.6.0 Release Validation](RELEASE_VALIDATION_6.3.6.0.md) covers client selection, profile startup, package identity and test limits.
+- [6.3.6.0 Release Notes](../RELEASE_NOTES_6.3.6.0.md) include the update steps and checksums.
 - [6.3.5.0 Release Validation](RELEASE_VALIDATION_6.3.5.0.md): exact backup-restore repair, fresh checks and version-only provenance from the preceding broader scan.
 - [Changes Since 6.1.1.0](CHANGES_SINCE_6.1.1.0.md): cumulative coworker-facing changes, update cautions and the accepted Edge Restore tabs limitation.
 - [Notes Tab Order Review](NOTES_TAB_ORDER_REVIEW.md): native drag handling, explicit move controls, reopening order and adversarial testing of the 6.3.0.0 review branch.

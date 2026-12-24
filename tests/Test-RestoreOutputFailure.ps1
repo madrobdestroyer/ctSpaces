@@ -4,6 +4,7 @@ param(
     [ValidateSet('Before','After')][string]$AttributeProof = 'After'
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'TestSource.ps1')
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not $ArtifactDirectory) { $ArtifactDirectory = Join-Path $root ('build\tests\rof-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
 $artifacts = [IO.Path]::GetFullPath($ArtifactDirectory).TrimEnd([IO.Path]::DirectorySeparatorChar)
@@ -43,7 +44,8 @@ $null = Invoke-Hidden $msbuild @((Join-Path $PSScriptRoot 'RestoreOutputFailureT
 $binary = Join-Path $bin 'RestoreOutputFailureTests.exe'
 $native = Invoke-Hidden $binary @('--headless', $fixture, ('--attribute-' + $AttributeProof.ToLowerInvariant())) (Join-Path $artifacts 'native.log') 90000
 $attributeStatus = if ($AttributeProof -eq 'Before') { '0x00000000' } else { '0x80070005' }
-$markers = @('STREAM_RESULT_SIMULATION_ONLY=1', 'NATIVE_WRITEFILE_INJECTION=0', 'DISK_EXHAUSTION_TESTED=0', 'FLUSH_FAILURE_TESTED=0', 'SHORT_WRITE_COMPLETED=1', 'PARTIAL_DISKFULL_REJECTED=1', 'ZERO_CONTRACT_VIOLATION_SAFE=1', 'CLOSE_RESULT_REJECTED=1', 'FOREIGN_ADDITION_RETAINED=1', 'FRESH_RETRY_COMMITTED=1', 'VERSION=6.3.5.0', 'CASES=8', 'UNEXPECTED_FAILURES=0', 'REGRESSION_PASSED=1',
+$expectedSourceVersion = Get-TestSourceVersion $root
+$markers = @('STREAM_RESULT_SIMULATION_ONLY=1', 'NATIVE_WRITEFILE_INJECTION=0', 'DISK_EXHAUSTION_TESTED=0', 'FLUSH_FAILURE_TESTED=0', 'SHORT_WRITE_COMPLETED=1', 'PARTIAL_DISKFULL_REJECTED=1', 'ZERO_CONTRACT_VIOLATION_SAFE=1', 'CLOSE_RESULT_REJECTED=1', 'FOREIGN_ADDITION_RETAINED=1', 'FRESH_RETRY_COMMITTED=1', "VERSION=$expectedSourceVersion", 'CASES=8', 'UNEXPECTED_FAILURES=0', 'REGRESSION_PASSED=1',
     'ATTRIBUTE_REFUSAL_SIMULATION_ONLY=1', 'ATTRIBUTE_RETRY_COMMITTED=1', "ATTRIBUTE_REFUSAL_MODE=$AttributeProof",
     "RESTORE_ATTR_FILE_HRESULT=$attributeStatus", "RESTORE_ATTR_DIRECTORY_HRESULT=$attributeStatus")
 foreach ($marker in $markers) { if ($native -notmatch ('(?m)^' + [regex]::Escape($marker) + '\r?$')) { throw ('Restore output scope marker missing: ' + $marker) } }
@@ -52,5 +54,5 @@ if ($native -notmatch '(?m)^PHYSICAL_FIXTURE_BYTES=(\d+)\r?$') { throw 'Restore 
 if ($native -notmatch '(?m)^ZERO_CONTRACT_OUTCOME=(RecoveredExact|RejectedUnsealed)\r?$') { throw 'Zero-progress contract-violation outcome missing.' }; $zeroOutcome = $Matches[1]
 if ($checks -ne 59 -or $bytes -gt 2MB) { throw 'Restore output scope or byte budget was not confirmed.' }
 $before = $AttributeProof -eq 'Before'
-[ordered]@{Passed = $true; Status = if ($before) { 'ExpectedDefectReproduced' } else { 'Passed' }; Version = '6.3.5.0'; Checks = $checks; Cases = 8; PhysicalFixtureBytes = $bytes; FixtureBudgetBytes = 2MB; StreamResultSimulationOnly = $true; NativeWriteFileInjection = $false; DiskExhaustionTested = $false; FlushFailureTested = $false; ZeroProgressProducerContractViolation = $true; ZeroProgressOutcome = $zeroOutcome; AttributeProof = $AttributeProof; AttributeRefusalSimulationOnly = $true; AttributeRefusalCases = 2; AttributeRetryCommitted = $true; ExpectedDefects = if ($before) { 2 } else { 0 }; LibraryUnmodified = $true; SourceFencePassed = $true; Headless = $true; Binary = $binary; BinarySha256 = (Get-FileHash -LiteralPath $binary).Hash; Fixture = $fixture; FixturesRetained = $true; SourceHashes = $sources} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $artifacts 'result.json')
+[ordered]@{Passed = $true; Status = if ($before) { 'ExpectedDefectReproduced' } else { 'Passed' }; Version = $expectedSourceVersion; Checks = $checks; Cases = 8; PhysicalFixtureBytes = $bytes; FixtureBudgetBytes = 2MB; StreamResultSimulationOnly = $true; NativeWriteFileInjection = $false; DiskExhaustionTested = $false; FlushFailureTested = $false; ZeroProgressProducerContractViolation = $true; ZeroProgressOutcome = $zeroOutcome; AttributeProof = $AttributeProof; AttributeRefusalSimulationOnly = $true; AttributeRefusalCases = 2; AttributeRetryCommitted = $true; ExpectedDefects = if ($before) { 2 } else { 0 }; LibraryUnmodified = $true; SourceFencePassed = $true; Headless = $true; Binary = $binary; BinarySha256 = (Get-FileHash -LiteralPath $binary).Hash; Fixture = $fixture; FixturesRetained = $true; SourceHashes = $sources} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $artifacts 'result.json')
 Write-Output $native

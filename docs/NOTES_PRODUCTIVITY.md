@@ -1,7 +1,11 @@
 # Notes productivity guide
 
-Applies to ctSpaces 6.3.5.0. The [User Guide](USER_GUIDE.md) describes the complete
-Notes workspace; [release validation](RELEASE_VALIDATION_6.3.5.0.md) records test scope.
+Applies to ctSpaces 6.3.6.0. The [User Guide](USER_GUIDE.md) describes the complete
+Notes workspace. The [release validation](RELEASE_VALIDATION_6.3.6.0.md) records test scope.
+
+In 6.3.6.0, two adjacent link captions stay separate even if their addresses
+match. You can format part of a caption and use Undo without breaking the
+link. Review the import preview for empty or invisible Markdown captions.
 
 The editor keeps its slim tabs, theme colors, quiet autosave and remembered
 window bounds. One compact row contains Find, Snippets, Templates, Add update,
@@ -34,6 +38,14 @@ Ctrl+S saves the template while editing its content. Ctrl+V and Shift+Insert
 paste plain text, matching client notes.
 Status describes your local work on the note or ticket; it does not synchronize
 with the ticketing system.
+
+## Links in Notes
+
+Adjacent captions remain separate even when they point to the same web
+address. Changing a word's formatting inside a caption keeps the link
+together. When importing Markdown, review warnings about empty or invisible
+labels and correct them in the source. You can edit an existing address if
+it no longer passes validation.
 
 ## Ticket sign-in and note capacity
 

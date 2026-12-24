@@ -19,6 +19,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'TestSource.ps1')
 Set-StrictMode -Version Latest
 # Keep the original sharing-only reproduction usable against its historical source.
 if ($SharingProof -eq 'Before' -and -not $PSBoundParameters.ContainsKey('FilenameProof')) {
@@ -207,7 +208,7 @@ Require ($copies.Count -eq $production.Count -and $copies.Count -gt 0 -and
     (Test-Path -LiteralPath (Join-Path $snapshot 'ctSpaces.cpp') -PathType Leaf) -and
     (Test-Path -LiteralPath (Join-Path $snapshot 'dist\x64\Release\7zip.lib') -PathType Leaf)) 'Production source or static dependency missing.'
 
-foreach ($name in 'LegacyZipRestoreTests.cpp','LegacyZipRestoreTests.vcxproj','Test-LegacyZipRestore.ps1') {
+foreach ($name in 'LegacyZipRestoreTests.cpp','LegacyZipRestoreTests.vcxproj','Test-LegacyZipRestore.ps1','TestSource.ps1') {
     $input = Input-Record (Join-Path $PSScriptRoot $name)
     $destination = Join-Path $snapshot (Join-Path 'tests' $name)
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
@@ -311,8 +312,7 @@ function Check-Fence {
 }
 
 $lane = [Diagnostics.Process]::GetCurrentProcess()
-$mask = [long]12582912
-Require (($lane.ProcessorAffinity.ToInt64() -band $mask) -eq $mask) 'The agreed two logical processors are unavailable.'
+$mask = Get-TestProcessorMask $lane.ProcessorAffinity.ToInt64()
 $lane.ProcessorAffinity = [IntPtr]$mask
 $lane.PriorityClass = [Diagnostics.ProcessPriorityClass]::BelowNormal
 $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -455,7 +455,8 @@ if ($UnicodeEntryNames) {
 $native = Invoke-Hidden $binary $nativeArguments 'native' 90
 Check-Fence
 $log = Get-Content -LiteralPath $native.Log -Raw
-foreach ($marker in (@('VERSION=6.3.5.0',"CASES=$expectedCases",'FAILURES=0',"EXPECTED_SYSTEM_POWERSHELL_CHILDREN=$expectedChildren",'NATIVE_EVENTS=0/0/0','FORBIDDEN=0',
+$expectedSourceVersion = Get-TestSourceVersion $snapshot
+foreach ($marker in (@("VERSION=$expectedSourceVersion","CASES=$expectedCases",'FAILURES=0',"EXPECTED_SYSTEM_POWERSHELL_CHILDREN=$expectedChildren",'NATIVE_EVENTS=0/0/0','FORBIDDEN=0',
     'LEGACY_ZIP_CASE=wrapped result=passed','LEGACY_ZIP_CASE=flat result=passed','LEGACY_ZIP_CASE=mixed-layout result=passed','LEGACY_ZIP_CASE=missing result=passed',
     'LEGACY_ZIP_SHARING_PRESERVED=1','LEGACY_ZIP_CASE=sharing result=passed','LEGACY_ZIP_CASE=sharing-retry result=passed') + $proofMarkers)) {
     Require ($log -match ('(?m)^' + [regex]::Escape($marker) + '\r?$')) "Missing legacy ZIP coverage marker: $marker"
@@ -466,7 +467,7 @@ Require ($checks.Success -and [int]$checks.Groups[1].Value -eq $expectedChecks -
 $result = [ordered]@{
     Status = if ($sharingBefore -or $filenameBefore -or $rangeBefore -or $destinationBefore -or
                  $flatSitesBefore -or $legacyBindingBefore -or $unmarkedSitesBefore) { 'ExpectedDefectReproduced' } else { 'Passed' }
-    Version = '6.3.5.0'; Checks = [int]$checks.Groups[1].Value; Cases = $expectedCases; Failures = 0
+    Version = $expectedSourceVersion; Checks = [int]$checks.Groups[1].Value; Cases = $expectedCases; Failures = 0
     SourceMode = if ($useSealedSnapshot) { 'SealedSnapshot' } else { 'CurrentWorkspace' }
     SourceManifest = $ProductionManifest; SourceManifestSha256 = if ($useSealedSnapshot) { $ProductionManifestSha256 } else { $null }
     SourceInputs = $copies.Count

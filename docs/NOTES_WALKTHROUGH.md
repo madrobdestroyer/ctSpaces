@@ -1,7 +1,7 @@
 # Using Client Notes, step by step
 
-Applies to ctSpaces 6.3.5.0. See the [User Guide](USER_GUIDE.md) for current
-controls and [release validation](RELEASE_VALIDATION_6.3.5.0.md) for test scope.
+Applies to ctSpaces 6.3.6.0. See the [User Guide](USER_GUIDE.md) for current
+controls and [release validation](RELEASE_VALIDATION_6.3.6.0.md) for test scope.
 
 The in-app guide has fourteen topics, including quick capture, searchable More actions,
 status/tags and sorting, snippets/work logs, and selecting/exporting several notes.
@@ -16,6 +16,14 @@ selector. Reading the walkthrough does not change your notes.
 
 The screenshots show a disposable example client in a dark theme. Your notes
 use your selected app theme. Notes save locally with their client.
+
+## Links in Notes
+
+Adjacent captions remain separate even when they point to the same web
+address. Changing a word's formatting inside a caption keeps the link
+together. When importing Markdown, review warnings about empty or invisible
+labels and correct them in the source. You can edit an existing address if
+it no longer passes validation.
 
 ## 1. Start a note and let it save
 

@@ -1,8 +1,44 @@
 # Developer Guide
 
-Applies to ctSpaces 6.3.5.0. The cumulative coworker baseline is 6.1.1.0; see
+Applies to ctSpaces 6.3.6.0. For changes since 6.1.1.0, see
 [the change list](CHANGES_SINCE_6.1.1.0.md) and
-[release validation](RELEASE_VALIDATION_6.3.5.0.md) for completed checks and limits.
+[release validation](RELEASE_VALIDATION_6.3.6.0.md) for completed checks and limits.
+
+## Client selection
+
+The visible client edit is a sibling of the native combo box. A highlighted
+row can differ from the edit text. `HandleClientSelectorKey` processes arrow
+keys and Enter before dialog translation can dispatch `IDOK`. It also handles
+keys sent straight to the edit. Arrow selection copies the full client name
+without refiltering. Escape restores the search text, selection range and
+previous session by identity. A failed transfer blocks the stale name.
+
+Run `tests/Test-LauncherInputValidation.ps1` when changing this path. The
+native test executable also accepts `--selector-case` followed by an integer
+from 1 to 300. These cases vary the query, match count and input sequence.
+The launcher tests intercept the final open request.
+
+## Profile startup checks
+
+The browser preference tests cover unchanged settings, concurrent directory
+writers, real file locks and retries. The launcher test uses disposable Edge,
+Chrome and Brave slots. Its process interceptor reads the prepared settings
+before accepting a launch request. It checks the other client's bytes, saved
+sessions, cookies and Notes separately.
+
+`ConfigPersistence.cpp` starts with the existing read-only directory lease.
+Only a Windows sharing violation permits a second attempt with write sharing.
+The fallback requires NTFS and a handle to a verified direct child. Neither
+directory lease grants delete sharing. Immediately above the target, an
+existing single-link file bridges the interval until a delete-on-close guard
+keeps the directory occupied. The original snapshot, staging and recovery
+checks still apply.
+
+Build and run `BrowserPreferencesJsonTests`, `BrowserTabLayoutUiTests` and
+`StartupPreferencePublicationTests` when changing this path. Keep the last
+test's scratch directory under the workspace build directory. The
+[validation report](RELEASE_VALIDATION_6.3.6.0.md) distinguishes intercepted
+launches from live browser tests.
 
 ## Technology
 
@@ -284,7 +320,7 @@ Explorer caches `PKEY_AppUserModel_RelaunchIconResource`. Do not point different
 
 The starter archive and current all-client backups use the bundled in-process 7-Zip code. New backups contain a root-level `ctSpacesBackup.manifest` plus the top-level `Sites` folder. Creation fails if a source file is skipped, then inspects and fully CRC-tests the staged archive before atomically replacing the selected destination.
 
-Current restore inspects traversal/absolute/device paths, case-insensitive duplicates, item types, entry count, declared expanded size, links/reparse points, and free disk space before extraction. It validates CRCs during staging, checks the manifest and profile count, moves the current `Sites` aside, installs the restored folder, and attempts rollback if the swap fails. The prior `Sites_PreRestore_<timestamp>` folder remains after success. Older `.zip` files use an explicit System32 Windows PowerShell compatibility path and are normalized into the same transactional staging layout.
+Current restore inspects traversal/absolute/device paths, case-insensitive duplicates, item types, entry count, declared expanded size, links/reparse points, and free disk space before extraction. It validates CRCs during staging, checks the manifest and profile count, moves the current `Sites` aside, installs the restored folder, and attempts rollback if the swap fails. `UniqueRecoveryPath` selects `R` followed by four uppercase hexadecimal digits. It keeps the replacement name the same length as `Sites` to avoid pushing valid paths past their limit. Restore reports the exact retained folder. Existing `Sites_PreRestore_<timestamp>` folders remain untouched. Older `.zip` files use an explicit System32 Windows PowerShell compatibility path and are normalized into the same transactional staging layout.
 
 Restore-only Win32 I/O uses extended absolute paths for temporary extraction,
 ownership binding, verification and owned cleanup. Inventory names stay in
@@ -407,6 +443,10 @@ failed fixtures for diagnosis and confirms that live configuration and Sites
 remain unchanged. Run it serially with the other GUI tests.
 
 ## Release Checklist
+
+The checklist describes the available test and release steps. For the exact
+scope of 6.3.6.0, see [the validation report](RELEASE_VALIDATION_6.3.6.0.md).
+Keep browser and interactive tests separate from background checks.
 
 UI feedback and bug-fix iterations do not automatically trigger version changes
 or GitHub releases. Keep the current development version while correcting and

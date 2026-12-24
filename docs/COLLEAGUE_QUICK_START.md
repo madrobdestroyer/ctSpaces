@@ -1,5 +1,7 @@
 # ctSpaces: Quick Start for Colleagues
 
+Updating from 6.3.5.0? See the [6.3.6.0 update instructions](../RELEASE_NOTES_6.3.6.0.md). If only one client showed Windows error 32, update first and try the same client again. Keep its existing profile.
+
 ctSpaces opens separate browser spaces for each client. It is designed for
 ordinary per-user Windows use; no administrator installation is required.
 
@@ -30,8 +32,12 @@ of its client browsers is open.
 3. Choose **Create** (or press Enter). Creating immediately opens the new
    client in the selected browser.
 
-To return to an existing client, select its name and choose **Open**. A client
-has a separate profile for each browser. For example, `Acme` in Edge and
+To return to an existing client, type part of the name and press **Down**.
+Use **Down** or **Up** to find the right match, or click its name. Check
+that the full name and **Open** appear before pressing **Enter**. If the
+button says **Create**, pressing **Enter** can create a new client.
+
+A client has a separate profile for each browser. For example, `Acme` in Edge and
 `Acme` in Chrome have independent cookies, sign-ins, bookmarks, history,
 extensions, and tabs; they can be open at the same time. Changing the browser
 selector chooses another slot—it does not merge or convert the current one.
@@ -66,15 +72,18 @@ Pin a client to make it easy to open. A pinned client can also open a copied
 
 ## Back up and restore
 
-Before backup or restore, close every browser using a ctSpaces client profile,
-including browsers started manually with a ctSpaces profile path.
+For a backup, close browsers using the selected clients. For a restore,
+close browsers using any ctSpaces client, including windows you opened
+manually with that profile.
 
-- **Back Up All Client Data** creates a validated `.7z` archive containing all
-  client profiles. It may contain cookies, active sessions, history, bookmarks,
-  and saved credentials, so store it only in an approved protected location.
-- **Restore Client Data** accepts current `.7z` backups and older `.zip`
-  backups. ctSpaces validates the archive before replacing `Sites` and keeps
-  the previous folder in a timestamped `Sites_PreRestore_...` recovery copy.
+- **Back Up All Client Data** creates a verified `.7z` archive of the selected
+  clients. You can include Notes-only clients. The archive may contain
+  cookies, active sessions, history, bookmarks and saved credentials.
+- **Restore Client Data** accepts current `.7z` and older `.zip` backups.
+  Restore replaces the entire client collection. If you restore a partial
+  backup, omitted clients stay in the recovery folder shown after restore.
+  Its name looks like `R7A2F`. Save the exact path shown by ctSpaces.
+  Check the contents of the backup before confirming.
 
 Keep important backups and recovery copies until the restored data has been
 checked. Backups are not encrypted by ctSpaces.
@@ -100,7 +109,7 @@ Review the selection and acknowledge before confirming.
 operations. They remove the live client root, every browser slot, the shared
 icon, activity record, and only Desktop shortcuts that ctSpaces can verify as
 managed. They do not delete unrelated shortcuts, user-created backups, or
-timestamped recovery copies. Export a backup first if the client may be needed
+pre-restore recovery copies. Export a backup first if the client may be needed
 later, and close every browser slot before deleting.
 
 Do not substitute manual folder deletion for these commands: deleting a folder

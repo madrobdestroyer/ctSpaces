@@ -40,12 +40,23 @@ function Confirm-RetentionRecord {
     $actual
 }
 
+function Get-RetentionManifestPath([string]$Workspace) {
+    # The transferred workstation record remains an immutable historical file.
+    $local = Join-Path $Workspace 'build\server\retention.json'
+    if (Test-Path -LiteralPath $local) { return $local }
+    Join-Path $Workspace 'build\retained\retention.json'
+}
+
 function Read-Retention {
     param([string]$Manifest, [string]$Workspace)
     $Workspace = [IO.Path]::GetFullPath($Workspace).TrimEnd('\')
     $manifestRecord = Get-RetentionRecord $Manifest $Workspace
     $data = Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json
-    if ($data.SchemaVersion -ne 1 -or $data.Version -ne '6.3.5.0' -or $data.Workspace -ne $Workspace -or
+    $version = $null
+    if ($data.SchemaVersion -ne 1 -or $data.Workspace -ne $Workspace -or
+        ![version]::TryParse([string]$data.Version, [ref]$version) -or
+        $version.Revision -lt 0 -or $version.ToString() -cne $data.Version -or
+        [Math]::Max([Math]::Max($version.Major,$version.Minor),[Math]::Max($version.Build,$version.Revision)) -gt 65535 -or
         !$data.Current.Build -or !$data.Rollback.Build -or $data.Current.Build -eq $data.Rollback.Build) { throw 'Unexpected retention manifest.' }
     foreach ($group in $data.Current, $data.Rollback) {
         foreach ($kind in 'Exe','Pdb','ReviewMetadata') {
@@ -163,7 +174,7 @@ function Resolve-RetainedExecutable {
     param([string]$Workspace, [string]$ExePath='')
     if (![string]::IsNullOrWhiteSpace($ExePath)) { return [IO.Path]::GetFullPath($ExePath) }
     $workspace = [IO.Path]::GetFullPath($Workspace).TrimEnd('\')
-    $manifest = Join-Path $workspace 'build\retained\retention.json'
+    $manifest = Get-RetentionManifestPath $workspace
     if (!(Test-Path -LiteralPath $manifest)) { return (Join-Path $workspace 'dist\x64\Release\ctSpaces.exe') }
     $retention = Read-Retention $manifest $workspace
     $current = Confirm-RetentionRecord $retention.Data.Current.Exe $workspace -AllowInstalled
@@ -193,4 +204,4 @@ function New-RetentionRollbackStage {
     $result
 }
 
-Export-ModuleMember -Function Read-Retention,Confirm-Retention,New-RetentionBaseline,New-RetentionRollbackStage,Resolve-RetainedExecutable
+Export-ModuleMember -Function Get-RetentionManifestPath,Read-Retention,Confirm-Retention,New-RetentionBaseline,New-RetentionRollbackStage,Resolve-RetainedExecutable

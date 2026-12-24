@@ -1,7 +1,8 @@
 #requires -Version 7.0
 param([string]$ArtifactDirectory='', [switch]$PrepareOnly, [switch]$RunPrepared)
 $ErrorActionPreference='Stop'
-$self=[Diagnostics.Process]::GetCurrentProcess();$self.PriorityClass=[Diagnostics.ProcessPriorityClass]::BelowNormal;$self.ProcessorAffinity=[IntPtr]12582912
+. (Join-Path $PSScriptRoot 'TestSource.ps1')
+$self=[Diagnostics.Process]::GetCurrentProcess();$self.PriorityClass=[Diagnostics.ProcessPriorityClass]::BelowNormal;$self.ProcessorAffinity=[IntPtr]::new((Get-TestProcessorMask $self.ProcessorAffinity.ToInt64()))
 $workspace=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')).TrimEnd('\')
 if(-not$ArtifactDirectory){$ArtifactDirectory=Join-Path $workspace ('build\tests\rra-'+[guid]::NewGuid().ToString('N').Substring(0,8))}
 $artifacts=[IO.Path]::GetFullPath($ArtifactDirectory).TrimEnd('\')
@@ -18,7 +19,7 @@ if(-not$RunPrepared){
  $production=@(Get-Content -LiteralPath (Join-Path $workspace 'build\recovery-path-2026-10-31\qualification\production-source-frozen.json') -Raw|ConvertFrom-Json)
  Need ($production.Count-eq572) 'The complete combined production inventory is required.'
  $names=@($production|ForEach-Object{[IO.Path]::GetRelativePath($workspace,$_.Path)})
- $names+=@('tests\RecoveryRestoreAdversarialTests.cpp','tests\RecoveryRestoreAdversarialTests.vcxproj','tests\RecoveryRestoreNativeBoundary.h','tests\Test-RecoveryRestoreAdversarial.ps1','tests\ArchiveUiLifetimeTests.cpp','tests\RetainedFixture.h','tests\Test-FullApp.ps1')
+ $names+=@('tests\RecoveryRestoreAdversarialTests.cpp','tests\RecoveryRestoreAdversarialTests.vcxproj','tests\RecoveryRestoreNativeBoundary.h','tests\Test-RecoveryRestoreAdversarial.ps1','tests\ArchiveUiLifetimeTests.cpp','tests\RetainedFixture.h','tests\Test-FullApp.ps1','tests\TestSource.ps1')
  $rc=Get-Content -LiteralPath (Join-Path $workspace 'ctSpaces.rc') -Raw
  foreach($match in [regex]::Matches($rc,'(?m)\b(?:ICON|RCDATA|BITMAP|MANIFEST)\s+"([^"\r\n]+)"')){$names+=$match.Groups[1].Value.Replace('/','\')}
  $origins=@(foreach($name in @($names|Sort-Object -Unique)){
@@ -54,15 +55,16 @@ function Hidden([string]$Exe,[string[]]$Arguments,[string]$Log){
  Fence;$info=[Diagnostics.ProcessStartInfo]::new($Exe);$info.WorkingDirectory=$tree;$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
  foreach($argument in $Arguments){$info.ArgumentList.Add($argument)};$started=[DateTime]::UtcNow;$process=[Diagnostics.Process]::Start($info)
  try{if(-not$process.HasExited){$process.PriorityClass=[Diagnostics.ProcessPriorityClass]::BelowNormal};$stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync();$timeout=-not$process.WaitForExit(600000);if($timeout){$process.Kill($true);$process.WaitForExit()};$text=$stdout.Result+$stderr.Result;[IO.File]::WriteAllText($Log,$text)
-  [ordered]@{Exe=$Exe;BinarySha256=(Hash $Exe);Arguments=$Arguments;ExitCode=$process.ExitCode;TimedOut=$timeout;Seconds=([DateTime]::UtcNow-$started).TotalSeconds;CreateNoWindow=$true;Priority='BelowNormal';AffinityMask=12582912;LogSha256=(Hash $Log)}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath ($Log+'.json') -Encoding utf8
+  [ordered]@{Exe=$Exe;BinarySha256=(Hash $Exe);Arguments=$Arguments;ExitCode=$process.ExitCode;TimedOut=$timeout;Seconds=([DateTime]::UtcNow-$started).TotalSeconds;CreateNoWindow=$true;Priority='BelowNormal';AffinityMask=$self.ProcessorAffinity.ToInt64();LogSha256=(Hash $Log)}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath ($Log+'.json') -Encoding utf8
   Fence;Need (-not$timeout-and$process.ExitCode-eq0) ('Hidden adversarial test failed: '+$Log);return $text
  }finally{$process.Dispose()}
 }
 $msbuild='C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\MSBuild\Current\Bin\MSBuild.exe';$bin=Join-Path $artifacts 'bin';$obj=Join-Path $artifacts 'obj'
 $null=Hidden $msbuild @($prepared.Project,'/m:1','/nodeReuse:false','/p:Configuration=Release','/p:Platform=x64','/p:BuildProjectReferences=false',('/p:OutDir='+$bin+'\'),('/p:IntDir='+$obj+'\'),('/p:RecoveryRestoreSourceHeader='+$header),'/v:minimal') (Join-Path $artifacts 'build.log')
 $exe=Join-Path $bin 'RecoveryRestoreAdversarialTests.exe';$native=Hidden $exe @('--headless',$prepared.Fixture) (Join-Path $artifacts 'native.log')
-foreach($marker in @('NATIVE_EVENTS=0/0/0','FORBIDDEN=0','VERSION=6.3.5.0','ORDINARY_VALID_ARCHIVE=1','UNICODE_SEQUENTIAL=1','MISSING_SITES=1','LAST_INSTANT_RECOVERY_COLLISION=1','FOREIGN_LIVE_RETAINED=1','FRESH_RETRY=1','NATIVE_RENAME_BOUNDARY_ONLY=1')){Need ($native-match('(?m)^'+[regex]::Escape($marker)+'\r?$')) ('Missing guard/scope marker: '+$marker)}
+$expectedSourceVersion = Get-TestSourceVersion $tree
+foreach($marker in @('NATIVE_EVENTS=0/0/0','FORBIDDEN=0',"VERSION=$expectedSourceVersion",'ORDINARY_VALID_ARCHIVE=1','UNICODE_SEQUENTIAL=1','MISSING_SITES=1','LAST_INSTANT_RECOVERY_COLLISION=1','FOREIGN_LIVE_RETAINED=1','FRESH_RETRY=1','NATIVE_RENAME_BOUNDARY_ONLY=1')){Need ($native-match('(?m)^'+[regex]::Escape($marker)+'\r?$')) ('Missing guard/scope marker: '+$marker)}
 $values=@{};foreach($key in @('CHECKS','CASES','GUARD_CASES','FAILURES','PHYSICAL_FIXTURE_BYTES')){Need ($native-match('(?m)^'+$key+'=(\d+)\r?$')) ('Missing result '+$key);$values[$key]=[long]$Matches[1]}
 Need ($values.CASES-eq7-and$values.GUARD_CASES-eq3-and$values.CHECKS-ge45-and$values.FAILURES-eq0-and$values.PHYSICAL_FIXTURE_BYTES-le2MB-and$values.PHYSICAL_FIXTURE_BYTES-gt0) 'Adversarial case/guard/fixture budget not confirmed.'
-[ordered]@{Passed=$true;Version='6.3.5.0';Checks=$values.CHECKS;Cases=$values.CASES;GuardCases=$values.GUARD_CASES;Failures=$values.FAILURES;PhysicalFixtureBytes=$values.PHYSICAL_FIXTURE_BYTES;FixtureBudgetBytes=2MB;NativeEvents=@(0,0,0);Forbidden=0;NativeRenameBoundaryOnly=$true;ActualDiskFaultOrCrossPcTest=$false;OrdinaryValidArchive=$true;Fixture=$prepared.Fixture;FixturesRetained=$true;Binary=$exe;BinarySha256=(Hash $exe);Log=(Join-Path $artifacts 'native.log');LogSha256=(Hash (Join-Path $artifacts 'native.log'));Prepared=$prepared;SourceFencePassed=$true;OnlyCopiedInputsCompiled=$true;NoMouseForegroundBrowserClipboardDeviceInput=$true;Published=$false}|ConvertTo-Json -Depth 9|Set-Content -LiteralPath (Join-Path $artifacts 'result.json') -Encoding utf8
+[ordered]@{Passed=$true;Version=$expectedSourceVersion;Checks=$values.CHECKS;Cases=$values.CASES;GuardCases=$values.GUARD_CASES;Failures=$values.FAILURES;PhysicalFixtureBytes=$values.PHYSICAL_FIXTURE_BYTES;FixtureBudgetBytes=2MB;NativeEvents=@(0,0,0);Forbidden=0;NativeRenameBoundaryOnly=$true;ActualDiskFaultOrCrossPcTest=$false;OrdinaryValidArchive=$true;Fixture=$prepared.Fixture;FixturesRetained=$true;Binary=$exe;BinarySha256=(Hash $exe);Log=(Join-Path $artifacts 'native.log');LogSha256=(Hash (Join-Path $artifacts 'native.log'));Prepared=$prepared;SourceFencePassed=$true;OnlyCopiedInputsCompiled=$true;NoMouseForegroundBrowserClipboardDeviceInput=$true;Published=$false}|ConvertTo-Json -Depth 9|Set-Content -LiteralPath (Join-Path $artifacts 'result.json') -Encoding utf8
 Write-Output $native

@@ -9,6 +9,7 @@ param(
  [switch]$BrowserDuringConfirmationProof
 )
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'TestSource.ps1')
 $selectedProofs=@($NotesSaveRefusalProof,$PostStageBrowserProof,$UnsupportedArchiveProof,$BrowserDuringConfirmationProof |
  Where-Object { $_ })
 if($selectedProofs.Count -gt 1){
@@ -120,7 +121,7 @@ if(-not $fixture){throw 'Retained private fixture identity was not reported.'}
 Assert-NoReparse $fixture
 if($beforeStageProof){
  [ordered]@{
-  Status='Passed';Version='6.3.5.0';Checks=11;Scenarios=1;Failures=0
+  Status='Passed';Version=(Get-TestSourceVersion $root);Checks=11;Scenarios=1;Failures=0
   NativeShows=0;NativeFocus=0;NativeForeground=0;Forbidden=0
   SourceFencePassed=$true;SourceInputs=$sourceBefore.Count;Binary=$binary;BinarySha256=(Get-FileHash -LiteralPath $binary).Hash
   Fixture=$fixture;FixturesRetained=$true;ProductionSourceChanged=$false
@@ -133,7 +134,7 @@ if($beforeStageProof){
 }
 if($focusedProof){
  [ordered]@{
-  Status='Passed';Version='6.3.5.0';Checks=14;Scenarios=1;Failures=0
+  Status='Passed';Version=(Get-TestSourceVersion $root);Checks=14;Scenarios=1;Failures=0
   NativeShows=0;NativeFocus=0;NativeForeground=0;Forbidden=0
   SourceFencePassed=$true;SourceInputs=$sourceBefore.Count;Binary=$binary;BinarySha256=(Get-FileHash -LiteralPath $binary).Hash
   Fixture=$fixture;FixturesRetained=$true;ProductionSourceChanged=$false
@@ -145,5 +146,5 @@ if($focusedProof){
  Write-Output $nativeLog
  return
 }
-[ordered]@{Status='Passed';Version='6.3.5.0';Checks=173;Scenarios=27;Failures=0;NativeShows=0;NativeFocus=0;NativeForeground=0;Forbidden=0;SourceFencePassed=$true;SourceInputs=$sourceBefore.Count;Binary=$binary;BinarySha256=(Get-FileHash -LiteralPath $binary).Hash;Fixture=$fixture;FixturesRetained=$true;ProductionSourceChanged=$false;RealCommitFailureRollback=$true;RealCommitQuitSuccessAndFailure=$true;ReadyWorkerQuitPreserved=$true;DeferredBrowserExitOwned=$true;CloseAndExplicitExitBlockedWhileBusy=$true;TrackedProfileRestoreScope=$true;RecoveryNoticeOwnership=$true;RestoreCleanupRefusalPath=$true;RestoreClientIconCache=$true;CancelledRestorePreservesNotesUndo=$true;CommittedRestoreSavesNotesBeforeSwap=$true;ShutdownQueryPreservesNotesWhileRestoreBusy=$true;MouseOrForegroundUsed=$false;Published=$false}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath (Join-Path $artifacts 'result.json')
+[ordered]@{Status='Passed';Version=(Get-TestSourceVersion $root);Checks=173;Scenarios=27;Failures=0;NativeShows=0;NativeFocus=0;NativeForeground=0;Forbidden=0;SourceFencePassed=$true;SourceInputs=$sourceBefore.Count;Binary=$binary;BinarySha256=(Get-FileHash -LiteralPath $binary).Hash;Fixture=$fixture;FixturesRetained=$true;ProductionSourceChanged=$false;RealCommitFailureRollback=$true;RealCommitQuitSuccessAndFailure=$true;ReadyWorkerQuitPreserved=$true;DeferredBrowserExitOwned=$true;CloseAndExplicitExitBlockedWhileBusy=$true;TrackedProfileRestoreScope=$true;RecoveryNoticeOwnership=$true;RestoreCleanupRefusalPath=$true;RestoreClientIconCache=$true;CancelledRestorePreservesNotesUndo=$true;CommittedRestoreSavesNotesBeforeSwap=$true;ShutdownQueryPreservesNotesWhileRestoreBusy=$true;MouseOrForegroundUsed=$false;Published=$false}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath (Join-Path $artifacts 'result.json')
 Write-Output $nativeLog

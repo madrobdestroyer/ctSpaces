@@ -5,6 +5,7 @@ param(
  [ValidateSet('Before','CurrentBefore','PublicationBefore','After')][string]$Proof='After'
 )
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'TestSource.ps1')
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'));$round=Join-Path $root 'build'
 if(-not$ArtifactDirectory){$ArtifactDirectory=Join-Path $round ('tests\backup-exception-'+[Guid]::NewGuid().ToString('N').Substring(0,8))}
 $artifacts=[IO.Path]::GetFullPath($ArtifactDirectory).TrimEnd('\');$source=Join-Path $artifacts 'source'
@@ -21,14 +22,7 @@ function Hash([string]$Path){(Get-FileHash -LiteralPath $Path -Algorithm SHA256)
 function Json([string]$Path,$Value){[IO.File]::WriteAllText($Path,($Value|ConvertTo-Json -Depth 10),$utf8)}
 Ancestors $artifacts
 $self=[Diagnostics.Process]::GetCurrentProcess()
-$allowedMask=$self.ProcessorAffinity.ToInt64();$preferredMask=12582912L;$mask=0L;$processors=0
-if(($allowedMask-band$preferredMask)-eq$preferredMask){$mask=$preferredMask;$processors=2}
-else{
- for($bit=0;$bit-lt([IntPtr]::Size*8)-and$processors-lt2;$bit++){
-  $flag=1L-shl$bit;if(($allowedMask-band$flag)-ne0){$mask=$mask-bor$flag;$processors++}
- }
-}
-if(-not$processors){throw 'No permitted logical processor is available.'}
+$mask=Get-TestProcessorMask $self.ProcessorAffinity.ToInt64()
 $self.ProcessorAffinity=[IntPtr]::new($mask);$self.PriorityClass=[Diagnostics.ProcessPriorityClass]::BelowNormal
 $manifestPath=Join-Path $artifacts 'source-frozen.json';$preparedPath=Join-Path $artifacts 'prepared.json'
 if($Mode-ne'Run'){
@@ -40,7 +34,7 @@ if($Mode-ne'Run'){
   # ctSpaces.cpp is provenance only and is not a console compilation unit.
   $queue.Push([pscustomobject]@{Origin=(Join-Path $root $name);Relative=$name;Scan=($name-ne'ctSpaces.cpp')})
  }
- foreach($name in @('BackupExceptionRecoveryTests.cpp','BackupExceptionRecoveryTests.vcxproj','BackupExceptionNativeBoundary.h','Test-BackupExceptionRecovery.ps1')){
+ foreach($name in @('BackupExceptionRecoveryTests.cpp','BackupExceptionRecoveryTests.vcxproj','BackupExceptionNativeBoundary.h','Test-BackupExceptionRecovery.ps1','TestSource.ps1')){
   $queue.Push([pscustomobject]@{Origin=(Join-Path $PSScriptRoot $name);Relative=('tests\'+$name);Scan=$true})
  }
  foreach($optional in @('Directory.Build.props','Directory.Build.targets')){
@@ -73,7 +67,7 @@ if($Mode-ne'Run'){
  Json $manifestPath $records
  $zip=Join-Path $artifacts 'source-snapshot.zip'
  [IO.Compression.ZipFile]::CreateFromDirectory($source,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
- $prepared=[ordered]@{Status='PreparedNoBuild';Proof=$Proof;Version='6.3.5.0';Inputs=$records.Count;Manifest=$manifestPath;ManifestSha256=(Hash $manifestPath);SourceArchive=$zip;SourceArchiveSha256=(Hash $zip);CompilerRun=$false;FixtureRun=$false;AffinityMask=$mask;Priority='BelowNormal';ProductionSourcesEdited=$false}
+ $prepared=[ordered]@{Status='PreparedNoBuild';Proof=$Proof;Version=(Get-TestSourceVersion $source);Inputs=$records.Count;Manifest=$manifestPath;ManifestSha256=(Hash $manifestPath);SourceArchive=$zip;SourceArchiveSha256=(Hash $zip);CompilerRun=$false;FixtureRun=$false;AffinityMask=$mask;Priority='BelowNormal';ProductionSourcesEdited=$false}
  Json $preparedPath $prepared
  if($Mode-eq'Prepare'){$prepared|ConvertTo-Json -Depth 5;return}
 }
@@ -134,5 +128,5 @@ if($postCommitProbe){
  if($native-notmatch('(?m)^'+[regex]::Escape($postCommitMarker)+'\r?$')){throw 'Missing exact post-publication result marker.'}
 }
 $match=[regex]::Match($native,'(?m)^Backup exception recovery checks passed: (\d+)\.\r?$');if(-not$match.Success){throw 'Focused proof did not finish all assertions.'}
-Json (Join-Path $artifacts 'result.json') ([ordered]@{Status=$(if($Proof-eq'After'){'Passed'}else{'Expected defect reproduced'});Proof=$Proof;Version='6.3.5.0';Checks=[int]$match.Groups[1].Value;Scenarios=$scenarios;ExpectedDefects=$expected;RegressionPassed=($Proof-eq'After');Manifest=$manifestPath;ManifestSha256=$prepared.ManifestSha256;SourceArchive=$prepared.SourceArchive;SourceArchiveSha256=$prepared.SourceArchiveSha256;SourcesFrozen=$true;CompilerWorkspaceInputsFenced=$true;Binary=$binary;BinarySha256=(Hash $binary);NativeLog=(Join-Path $artifacts 'native.log');NativeLogSha256=(Hash (Join-Path $artifacts 'native.log'));Fixture=$fixture;AllocationPressure=$false;OneShotThreadLocalAllocationFault=$true;NativeDispositionsBoundToExactOwnedArchive=$true;ExactSourceLeaseProbe=($Proof-in'CurrentBefore','After');ExactPostPublicationProbe=$postCommitProbe;NoUiBrowserNetworkClipboardOrDeviceInput=$true;ProductionSourcesEdited=$false;UsableCopiesUpdated=$false;Published=$false})
+Json (Join-Path $artifacts 'result.json') ([ordered]@{Status=$(if($Proof-eq'After'){'Passed'}else{'Expected defect reproduced'});Proof=$Proof;Version=(Get-TestSourceVersion $source);Checks=[int]$match.Groups[1].Value;Scenarios=$scenarios;ExpectedDefects=$expected;RegressionPassed=($Proof-eq'After');Manifest=$manifestPath;ManifestSha256=$prepared.ManifestSha256;SourceArchive=$prepared.SourceArchive;SourceArchiveSha256=$prepared.SourceArchiveSha256;SourcesFrozen=$true;CompilerWorkspaceInputsFenced=$true;Binary=$binary;BinarySha256=(Hash $binary);NativeLog=(Join-Path $artifacts 'native.log');NativeLogSha256=(Hash (Join-Path $artifacts 'native.log'));Fixture=$fixture;AllocationPressure=$false;OneShotThreadLocalAllocationFault=$true;NativeDispositionsBoundToExactOwnedArchive=$true;ExactSourceLeaseProbe=($Proof-in'CurrentBefore','After');ExactPostPublicationProbe=$postCommitProbe;NoUiBrowserNetworkClipboardOrDeviceInput=$true;ProductionSourcesEdited=$false;UsableCopiesUpdated=$false;Published=$false})
 Get-Content -LiteralPath (Join-Path $artifacts 'result.json') -Raw

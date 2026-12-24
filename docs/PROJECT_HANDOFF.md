@@ -1,4 +1,33 @@
-# ctSpaces: current project handoff
+# ctSpaces project handoff
+
+## Current release
+
+Use [ctSpaces 6.3.6.0](https://github.com/madrobdestroyer/ctSpaces/releases/tag/v6.3.6.0).
+The Windows file version is **6.3.6.0** and the short display label is
+**6.3**. The Windows x64 application package contains a single
+`ctSpaces.exe` with SHA-256
+`0C9F237BB45D8FC3A393C6BF2AFA1F11DF46145669117F95772207073A912CCC`.
+
+- [Release notes](../RELEASE_NOTES_6.3.6.0.md) cover client selection,
+  profile startup, Notes links and backup recovery.
+- [Validation](RELEASE_VALIDATION_6.3.6.0.md) identifies the packaged file,
+  the tested conditions and the live environments that remain unverified.
+- [Developer guide](DEVELOPER_GUIDE.md) explains the directory checks and
+  the regression tests. Preserve the other client's data and recovery files
+  whenever a preference write fails.
+- [QA guide](../qa/README.md) explains how tests select the intended EXE.
+  Keep a matching EXE and PDB when testing a new build.
+
+When changing the launcher, test a partial client name followed by Down and
+Enter. The edit must show the complete name before Enter, with exactly one
+request for the selected client. Escape restores the original search.
+
+Use a fresh isolated workspace for background tests. A new release requires
+an explicit publication decision and a new check of the exact package.
+
+## Historical project record for 6.3.5.0
+
+The following record describes the October 2026 workspace. The current release information above takes precedence.
 
 Updated October 23, 2026. Start here when continuing work in another chat.
 This is a maintainer status record, not a claim that the application has no bugs.

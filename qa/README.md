@@ -1,9 +1,23 @@
 # Retained builds and QA baselines
 
-The current retention manifest is `build/retained/retention.json`. It records
+## Selecting the test executable
+
+An explicit `-ExePath` takes priority. On an initialized server workspace,
+the default is `build/server/retention.json`. Other retained workspaces use
+`build/retained/retention.json`. A checkout without either manifest uses
+`dist/x64/Release/ctSpaces.exe`. A malformed or mismatched active manifest
+stops verification so a different EXE cannot silently take its place.
+
+For a release candidate, verify its exact file with
+`tests/Test-Release.ps1 -ExePath <candidate>`. Run
+`qa/Verify-Retention.ps1` independently to check the retained files.
+Use new artifact directories for `qa/Test-ExecutableResolution.ps1` and
+`qa/Test-Retention.ps1` when modifying this selection logic.
+
+The original workstation retention manifest is `build/retained/retention.json`. It records
 one working version, one rollback, their exact symbols and review records,
-the public release files and the required build library. The working EXE
-is the installed file. Project review uses that path from `Current.Exe`.
+the public release files and the required build library. Project review uses the verified path in `Current.Exe`. A server workspace
+can keep that file alongside its matching symbols in the project.
 
 Active application test wrappers resolve their default EXE through
 `qa/Resolve-Executable.ps1`. With a local retention manifest, this verifies
@@ -17,8 +31,8 @@ Run these commands from the project root in a background PowerShell session.
 
 ```powershell
 pwsh -NoProfile -File .\qa\Verify-Retention.ps1
-pwsh -NoProfile -File .\qa\Capture-Baseline.ps1 -ArtifactDirectory C:\Projects\ctSpaces\build\qa-next-baseline
-pwsh -NoProfile -File .\qa\Stage-Rollback.ps1 -ArtifactDirectory C:\Projects\ctSpaces\build\qa-rollback-check
+pwsh -NoProfile -File .\qa\Capture-Baseline.ps1 -ArtifactDirectory (Join-Path $PWD 'build\qa-next-baseline')
+pwsh -NoProfile -File .\qa\Stage-Rollback.ps1 -ArtifactDirectory (Join-Path $PWD 'build\qa-rollback-check')
 ```
 
 Verification compares the selected EXE/PDB pairs, review metadata, public
@@ -62,5 +76,5 @@ The focused helper regression uses an isolated fixture and records its
 cases without launching either application.
 
 ```powershell
-pwsh -NoProfile -File .\qa\Test-Retention.ps1 -ArtifactDirectory C:\Projects\ctSpaces\build\qa-retention-helper-check
+pwsh -NoProfile -File .\qa\Test-Retention.ps1 -ArtifactDirectory (Join-Path $PWD 'build\qa-retention-helper-check')
 ```

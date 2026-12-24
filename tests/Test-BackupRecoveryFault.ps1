@@ -6,6 +6,7 @@ param(
  [ValidateSet('Before','After')][string]$Proof='After'
 )
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'TestSource.ps1')
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if(-not $ArtifactDirectory){$ArtifactDirectory=Join-Path $root ('build\tests\brf-'+[Guid]::NewGuid().ToString('N').Substring(0,8))}
 $artifacts=[IO.Path]::GetFullPath($ArtifactDirectory)
@@ -85,5 +86,5 @@ if($nativeLog-notmatch '(?m)^Backup recovery fault checks passed: 136 \(15 scena
 if($Proof-eq'Before'-and$nativeLog-notmatch '(?m)^EXPECTED_BEFORE_DEFECTS_REPRODUCED=2\r?$'){throw 'Before proof did not reproduce both missing retained-path diagnostics.'}
 $bytes=[long]([regex]::Match($nativeLog,'(?m)^PHYSICAL_FIXTURE_BYTES=(\d+)\r?$').Groups[1].Value)
 if($bytes-le0-or$bytes-gt2MB){throw 'The two MiB ordinary fixture budget was not established.'}
-[ordered]@{Status=$(if($Proof-eq'Before'){'Expected defects reproduced'}else{'Passed'});Proof=$Proof;Version='6.3.5.0';Checks=136;Scenarios=15;OriginalChecks=95;OriginalScenarios=11;TerminalCases=4;ExpectedMissingRetentionDiagnostics=$expectedMissing;RegressionPassed=($Proof-eq'After');SourceFencePassed=$true;Sources=$sources;CompilerWorkspaceInputsFenced=$true;ProcessorAffinity=$serialAffinity;InheritedAllowedAffinity=$allowedAffinity;SelectedLogicalProcessors=$selectedProcessors;BelowNormal=$true;MSBuildParallelism=1;Fixture=$fixture;FixtureBytes=$bytes;FixtureBudgetBytes=2MB;NoUiBrowserNetworkClipboardOrDeviceInput=$true;Binary=$binary;BinarySha256=(Get-FileHash -LiteralPath $binary).Hash;NativeLog=(Join-Path $artifacts 'native.log');NativeLogSha256=(Get-FileHash -LiteralPath (Join-Path $artifacts 'native.log')).Hash;ProductionSourcesEdited=$false;Published=$false}|ConvertTo-Json -Depth 7|Set-Content -LiteralPath (Join-Path $artifacts 'result.json')
+[ordered]@{Status=$(if($Proof-eq'Before'){'Expected defects reproduced'}else{'Passed'});Proof=$Proof;Version=(Get-TestSourceVersion $root);Checks=136;Scenarios=15;OriginalChecks=95;OriginalScenarios=11;TerminalCases=4;ExpectedMissingRetentionDiagnostics=$expectedMissing;RegressionPassed=($Proof-eq'After');SourceFencePassed=$true;Sources=$sources;CompilerWorkspaceInputsFenced=$true;ProcessorAffinity=$serialAffinity;InheritedAllowedAffinity=$allowedAffinity;SelectedLogicalProcessors=$selectedProcessors;BelowNormal=$true;MSBuildParallelism=1;Fixture=$fixture;FixtureBytes=$bytes;FixtureBudgetBytes=2MB;NoUiBrowserNetworkClipboardOrDeviceInput=$true;Binary=$binary;BinarySha256=(Get-FileHash -LiteralPath $binary).Hash;NativeLog=(Join-Path $artifacts 'native.log');NativeLogSha256=(Get-FileHash -LiteralPath (Join-Path $artifacts 'native.log')).Hash;ProductionSourcesEdited=$false;Published=$false}|ConvertTo-Json -Depth 7|Set-Content -LiteralPath (Join-Path $artifacts 'result.json')
 Write-Output $nativeLog

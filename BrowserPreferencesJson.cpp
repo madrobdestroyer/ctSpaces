@@ -726,6 +726,10 @@ static FileUpdateResult UpdatePreferencesFile(
       const DWORD openError = GetLastError();
       if (openError == ERROR_FILE_NOT_FOUND || openError == ERROR_PATH_NOT_FOUND)
         return FileUpdateResult::missing;
+      if (errorDetails && openError == ERROR_SHARING_VIOLATION)
+        *errorDetails = L"The browser's Preferences file is in use (Windows "
+                        L"error 32). Close the browser for this profile, wait "
+                        L"a moment, and try again.";
       return FileUpdateResult::io_error;
     }
 

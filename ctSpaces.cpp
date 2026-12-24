@@ -383,7 +383,17 @@ static bool FlushClientNotesForBackup(
 static std::vector<std::unique_ptr<ProfileExitPayload>> g_notesDeferredExits;
 static bool g_bSyncingClientInput = false;
 static bool g_bFilteringClientList = false;
+// Arrow selection previews a full client in the visible edit. Keep the
+// original query and caret until the user confirms, edits or cancels it.
+struct ClientSearchOrigin {
+  std::wstring query;
+  DWORD start = 0, end = 0;
+  uint64_t session = 0;
+  int row = -1;
+};
+static ClientSearchOrigin g_clientSearchOrigin;
 static bool g_bClientListNavigated = false;
+static bool g_bClientSelectionRejected = false;
 static bool g_bSuppressClientSelectionCommit = false;
 static std::vector<std::wstring> g_allClientNames;
 static bool g_bCloseAllClientsPending = false;
@@ -657,6 +667,7 @@ static std::wstring GetSelectedClientNameSanitized(bool preferListSelection);
 static std::wstring GetClientInputText();
 static void SetClientInputText(const std::wstring &text);
 static bool SyncClientInputFromComboSelection(bool selectAll);
+static bool HandleClientSelectorKey(UINT message, WPARAM key, LPARAM flags);
 static void FilterClientList(const std::wstring &query, bool showResults);
 static void UpdateCloseAllButtonState();
 static void RequestCloseAllClientsNormally();
@@ -2623,57 +2634,15 @@ static LRESULT CALLBACK ClientEditSubclassProc(HWND hWnd, UINT msg,
     return 0;
   case WM_KEYDOWN:
   case WM_SYSKEYDOWN:
-    if (hWnd == g_hClientEdit && g_hComboClient) {
-      const bool dropped =
-          SendMessageW(g_hComboClient, CB_GETDROPPEDSTATE, 0, 0) != 0;
-      // Alt+F4 belongs to the top-level window, even while this edit has focus.
-      if ((wParam == VK_F4 && msg == WM_KEYDOWN &&
-           !(GetKeyState(VK_MENU) & 0x8000)) ||
-          (wParam == VK_DOWN && (GetKeyState(VK_MENU) & 0x8000))) {
-        g_bClientListNavigated = false;
-        if (dropped)
-          g_bSuppressClientSelectionCommit = true;
-        SendMessageW(g_hComboClient, CB_SHOWDROPDOWN, !dropped, 0);
-        g_bSuppressClientSelectionCommit = false;
-        return 0;
-      }
-      if (wParam == VK_DOWN || wParam == VK_UP) {
-        if (!dropped)
-          SendMessageW(g_hComboClient, CB_SHOWDROPDOWN, TRUE, 0);
-        g_bClientListNavigated = true;
-        SendMessageW(g_hComboClient, WM_KEYDOWN, wParam, lParam);
-        return 0;
-      }
-      if (wParam == VK_RETURN) {
-        if (dropped && g_bClientListNavigated)
-          SyncClientInputFromComboSelection(true);
-        g_bClientListNavigated = false;
-        // Closing the native combo can emit SELENDOK for a highlighted row.
-        // This Return belongs to the edit unless an arrow selection was
-        // explicitly accepted above.
-        g_bSuppressClientSelectionCommit = true;
-        const std::wstring requestedName = GetClientInputText();
-        if (dropped)
-          SendMessageW(g_hComboClient, CB_SHOWDROPDOWN, FALSE, 0);
-        SetClientInputText(requestedName);
-        if (g_hGui) {
-          PostMessageW(g_hGui, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED),
-                       (LPARAM)g_hBtnGo);
-        }
-        return 0;
-      }
-      if (wParam == VK_ESCAPE && dropped) {
-        g_bClientListNavigated = false;
-        g_bSuppressClientSelectionCommit = true;
-        SendMessageW(g_hComboClient, CB_SHOWDROPDOWN, FALSE, 0);
-        g_bSuppressClientSelectionCommit = false;
-        return 0;
-      }
-    }
+    if (hWnd == g_hClientEdit && HandleClientSelectorKey(msg, wParam, lParam))
+      return 0;
     break;
   case WM_NCDESTROY:
-    if (g_hClientEdit == hWnd)
+    if (g_hClientEdit == hWnd) {
+      g_bClientListNavigated = false;
+      g_bClientSelectionRejected = false;
       g_hClientEdit = nullptr;
+    }
     RemoveWindowSubclass(hWnd, ClientEditSubclassProc, uIdSubclass);
     break;
   case WM_SETFOCUS:
@@ -3949,6 +3918,8 @@ static void SetClientInputText(const std::wstring &text) {
   const HWND clientEdit = g_hClientEdit;
   if (!clientEdit)
     return;
+  g_bClientListNavigated = false;
+  g_bClientSelectionRejected = false;
   const bool valid = std::all_of(text.begin(), text.end(), IsValidFilenameChar);
   if (GetClientInputText() == text) {
     if (valid)
@@ -3963,25 +3934,138 @@ static void SetClientInputText(const std::wstring &text) {
     g_sLastValidComboText = text;
 }
 
-static bool SyncClientInputFromComboSelection(bool selectAll) {
+static std::wstring SelectedClientListText() {
   if (!g_hComboClient)
-    return false;
-  const LRESULT selection =
-      SendMessageW(g_hComboClient, CB_GETCURSEL, 0, 0);
-  if (selection == CB_ERR)
-    return false;
+    return {};
+  const LRESULT row = SendMessageW(g_hComboClient, CB_GETCURSEL, 0, 0);
+  if (row == CB_ERR)
+    return {};
+  const LRESULT length = SendMessageW(g_hComboClient, CB_GETLBTEXTLEN, row, 0);
+  if (length <= 0 || static_cast<size_t>(length) > kMaxClientNameLength)
+    return {};
+  std::wstring name(static_cast<size_t>(length) + 1, L'\0');
+  if (SendMessageW(g_hComboClient, CB_GETLBTEXT, row,
+                   reinterpret_cast<LPARAM>(name.data())) != length)
+    return {};
+  name.resize(static_cast<size_t>(length));
+  return name;
+}
 
-  wchar_t text[512]{};
-  SendMessageW(g_hComboClient, CB_GETLBTEXT, selection, (LPARAM)text);
-  SetClientInputText(text);
-  const int length = (int)wcslen(text);
+static bool SyncClientInputFromComboSelection(bool selectAll) {
+  const std::wstring name = SelectedClientListText();
+  if (name.empty() || !std::all_of(name.begin(), name.end(), IsValidFilenameChar))
+    return false;
+  SetClientInputText(name);
+  if (GetClientInputText() != name)
+    return false;
+  const int length = static_cast<int>(name.size());
   SetClientInputSelection(selectAll ? 0 : length, selectAll ? -1 : length);
+  return true;
+}
+
+static void CloseClientList() {
+  // Hiding a combo can synchronously accept its highlighted row. Only a
+  // deliberate choice should displace what the user sees in the edit.
+  const bool previous = std::exchange(g_bSuppressClientSelectionCommit, true);
+  SendMessageW(g_hComboClient, CB_SHOWDROPDOWN, FALSE, 0);
+  g_bSuppressClientSelectionCommit = previous;
+}
+
+static void CancelClientNavigation() {
+  if (!std::exchange(g_bClientListNavigated, false))
+    return;
+  SendMessageW(g_hComboClient, CB_SETCURSEL, static_cast<WPARAM>(-1), 0);
+  SetClientInputText(g_clientSearchOrigin.query);
+  SetClientInputSelection(g_clientSearchOrigin.start, g_clientSearchOrigin.end);
+  if (g_clientSearchOrigin.session) {
+    const auto previous = std::ranges::find(g_sessions, g_clientSearchOrigin.session,
+                                             &Session::identity);
+    if (previous != g_sessions.end()) {
+      SelectSessionTab(static_cast<int>(previous - g_sessions.begin()) + 1, false);
+      return;
+    }
+  }
+  UpdateIconPreviewForSelection(false);
+}
+
+static void NavigateClientList(bool down, bool dropped) {
+  const int count = static_cast<int>(SendMessageW(g_hComboClient, CB_GETCOUNT, 0, 0));
+  if (count <= 0)
+    return;
+  if (!g_bClientListNavigated) {
+    g_clientSearchOrigin = {GetClientInputText()};
+    SendMessageW(g_hClientEdit, EM_GETSEL,
+                 reinterpret_cast<WPARAM>(&g_clientSearchOrigin.start),
+                 reinterpret_cast<LPARAM>(&g_clientSearchOrigin.end));
+    if (g_iSelectedSessionTab > 0 &&
+        g_iSelectedSessionTab <= static_cast<int>(g_sessions.size()))
+      g_clientSearchOrigin.session = g_sessions[g_iSelectedSessionTab - 1].identity;
+  }
+  if (!dropped)
+    SendMessageW(g_hComboClient, CB_SHOWDROPDOWN, TRUE, 0);
+
+  // Never treat a hover or the combo's automatic highlight as navigation.
+  // Keep the original set of substring matches as the user moves through it.
+  const int last = g_clientSearchOrigin.row;
+  const int row = last < 0 ? (down ? 0 : count - 1)
+                           : std::clamp(last + (down ? 1 : -1), 0, count - 1);
+  if (SendMessageW(g_hComboClient, CB_SETCURSEL, row, 0) != row ||
+      !SyncClientInputFromComboSelection(true)) {
+    g_bClientSelectionRejected = true;
+    UpdateIconPreviewForSelection(false);
+    return;
+  }
+  g_clientSearchOrigin.row = row;
+  g_bClientListNavigated = true;
+  SwitchToLaunchModeForInput();
+  UpdateIconPreviewForSelection(false);
+}
+
+static bool HandleClientSelectorKey(UINT message, WPARAM key, LPARAM flags) {
+  if (!g_hClientEdit || !g_hComboClient ||
+      (key != VK_UP && key != VK_DOWN && key != VK_F4 &&
+       key != VK_RETURN && key != VK_ESCAPE))
+    return false;
+  const bool dropped = SendMessageW(g_hComboClient, CB_GETDROPPEDSTATE, 0, 0) != 0;
+  // Alt+F4 still belongs to the top-level window.
+  if ((key == VK_F4 && message == WM_KEYDOWN && !(GetKeyState(VK_MENU) & 0x8000)) ||
+      (key == VK_DOWN && (GetKeyState(VK_MENU) & 0x8000))) {
+    if (dropped) {
+      CloseClientList();
+      CancelClientNavigation();
+    } else {
+      SendMessageW(g_hComboClient, CB_SHOWDROPDOWN, TRUE, 0);
+    }
+    return true;
+  }
+  if (message != WM_KEYDOWN)
+    return false;
+  if (key == VK_DOWN || key == VK_UP) {
+    NavigateClientList(key == VK_DOWN, dropped);
+    return true;
+  }
+  if (key == VK_ESCAPE && (dropped || g_bClientListNavigated)) {
+    if (dropped)
+      CloseClientList();
+    CancelClientNavigation();
+    return true;
+  }
+  if (key != VK_RETURN)
+    return false;
+  if (!(flags & (1L << 30)) && g_hGui) {
+    g_bClientListNavigated = false;
+    if (dropped)
+      CloseClientList();
+    SendMessageW(g_hGui, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED),
+                 reinterpret_cast<LPARAM>(g_hBtnGo));
+  }
   return true;
 }
 
 static void FilterClientList(const std::wstring &query, bool showResults) {
   if (!g_hComboClient || g_bFilteringClientList)
     return;
+  g_bClientListNavigated = false;
   g_bFilteringClientList = true;
   const bool wasSyncing = g_bSyncingClientInput;
   g_bSyncingClientInput = true;
@@ -4006,6 +4090,7 @@ static void HandleClientInputChanged() {
     return;
 
   g_bClientListNavigated = false;
+  g_bClientSelectionRejected = false;
   const std::wstring currentText = GetClientInputText();
   bool hasInvalidChar = false;
   for (wchar_t c : currentText) {
@@ -5162,18 +5247,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE,
       if (NotesTranslateKey(msg)) continue;
       if (IsDialogMessageW(g_hNotesWindow,&msg)) continue;
     }
-    // intercept Enter when focus is in the combo or its edit
-    if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) {
-      HWND hFocus = GetFocus();
-      if (hFocus == g_hComboClient ||
-          (hFocus && GetParent(hFocus) == g_hComboClient)) {
-        // Activate the primary Open button.
-        SendMessage(g_hGui, WM_COMMAND, MAKELONG(IDOK, BN_CLICKED),
-                    (LPARAM)g_hBtnGo);
-        // don't let the dialog logic eat this
-        continue;
-      }
-    }
+    // The visible client edit is a sibling of the native combo. Handle
+    // selection keys before dialog translation can dispatch a default Open.
+    if (msg.message == WM_KEYDOWN && IsClientSelectorFocused() &&
+        HandleClientSelectorKey(msg.message, msg.wParam, msg.lParam))
+      continue;
 
     if (!IsDialogMessage(g_hGui, &msg)) {
       TranslateMessage(&msg);
@@ -5663,34 +5741,38 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam,
         QueueClientSelectorRestack();
         return 0;
       }
-      if (wmEvent == CBN_SELCHANGE) {
-        // Arrow navigation previews a row without replacing the typed query.
-        return 0;
-      }
+      if (wmEvent == CBN_SELCHANGE)
+        return 0; // A hover or an automatic highlight is not an acceptance.
       if (wmEvent == CBN_SELENDOK) {
-        if (g_bSuppressClientSelectionCommit)
+        if (g_bSuppressClientSelectionCommit || g_bFilteringClientList)
           return 0;
-        SwitchToLaunchModeForInput();
-        SyncClientInputFromComboSelection(true);
         g_bClientListNavigated = false;
-        FocusClientEdit();
-        UpdateIconPreviewForSelection(true);
+        g_bClientSelectionRejected = !SyncClientInputFromComboSelection(true);
+        if (!g_bClientSelectionRejected) {
+          SwitchToLaunchModeForInput();
+          FocusClientEdit();
+          UpdateIconPreviewForSelection(false);
+        }
         return 0;
       }
       if (wmEvent == CBN_CLOSEUP) {
-        g_bClientListNavigated = false;
         QueueClientSelectorRestack();
         return 0;
       }
       if (wmEvent == CBN_SELENDCANCEL) {
-        g_bClientListNavigated = false;
+        // A focus change can close the popup before the Open button runs.
+        // Only explicit cancellation keys restore the previous query.
+        if (!g_bSuppressClientSelectionCommit)
+          g_bClientListNavigated = false;
         return 0;
       }
       if (wmEvent == CBN_KILLFOCUS) {
         return 0;
       }
     } else if (wmId == IDOK) {
-      g_bSuppressClientSelectionCommit = false;
+      g_bClientListNavigated = false;
+      if (g_hComboClient && SendMessageW(g_hComboClient, CB_GETDROPPEDSTATE, 0, 0))
+        CloseClientList();
       if (!g_bUiEnabled || g_isLaunchInFlight.load())
         return 0;
       if (g_iSelectedSessionTab > 0 &&
@@ -9775,8 +9857,11 @@ DWORD LaunchProfile(const std::wstring &clientName, bool isTemp,
           L"safely. The profile was not opened.";
       if (!preferenceError.empty())
         message += L"\n\n" + preferenceError;
-      MessageBoxW(g_hGui, message.c_str(),
-                  L"Cannot Open Profile", MB_OK | MB_ICONERROR);
+      if (launchError)
+        *launchError = message;
+      else
+        MessageBoxW(g_hGui, message.c_str(), L"Cannot Open Profile",
+                    MB_OK | MB_ICONERROR);
       return 0;
     }
   }
@@ -26666,7 +26751,11 @@ static std::wstring GetSelectedClientNameSanitized(bool preferListSelection) {
                : L"";
   }
 
-  // Edit text (what the user typed)
+  // A failed transfer must not turn the old query into a new profile.
+  if (g_bClientSelectionRejected)
+    return L"";
+
+  // Edit text (what the user typed or explicitly selected).
   std::wstring editName = SanitizeName(GetClientInputText());
   for (const auto &name : g_allClientNames) {
     if (client_name_comparison::EqualIgnoringCase(name, editName)) {
@@ -26675,23 +26764,10 @@ static std::wstring GetSelectedClientNameSanitized(bool preferListSelection) {
     }
   }
 
-  // Current list selection (what the dropdown is on)
-  wchar_t selBuf[256]{};
-  std::wstring selName;
-  int sel = (int)SendMessageW(g_hComboClient, CB_GETCURSEL, 0, 0);
-  if (sel != CB_ERR) {
-    SendMessageW(g_hComboClient, CB_GETLBTEXT, sel, (LPARAM)selBuf);
-    selName = SanitizeName(selBuf);
-  }
-
-  std::wstring result;
-  if (preferListSelection && !selName.empty())
-    result = selName;
-  else if (!editName.empty())
-    result = editName;
-  else if (preferListSelection)
-    result = selName;
-
+  const std::wstring selected = preferListSelection
+                                    ? SanitizeName(SelectedClientListText())
+                                    : L"";
+  const std::wstring &result = selected.empty() ? editName : selected;
   fs::path profilePath;
   return TryGetSafeClientProfilePath(result, profilePath) ? result : L"";
 }

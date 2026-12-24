@@ -306,6 +306,67 @@ static void GlobalAndMenuCases(){
  g_isLaunchInFlight=true;const bool launching=!SetGlobalTabLayoutPreference(client_tab_layout::Layout::Vertical)&&!SetClientTabLayoutPreference(L"Alpha",client_tab_layout::Override::Vertical);g_isLaunchInFlight=false;
  Check(disabled&&launching&&Read(g_sConfigPath)==before&&Snapshot(Client())==allAlpha,"Disabled launcher and in-flight launch cannot publish stale global or client preference commands");
 }
+static void StartupSharingCases() {
+  for (BrowserKind browser : {BrowserKind::Edge, BrowserKind::Chrome, BrowserKind::Brave}) {
+    for (unsigned level = 0; level != 3; ++level) {
+      Seed();
+      const auto native = NativeFile(browser);
+      auto dirty = Json();
+      dirty.replace(dirty.find("\"Normal\""), 8, "\"Crashed\"");
+      Put(native, dirty);
+      const auto original = Snapshot(Client()), beta = Snapshot(Client(L"Beta"));
+      const auto directory = level == 0 ? native.parent_path() :
+                             level == 1 ? Profile(browser) : Client();
+      const auto expected = Expected(browser, true);
+      g_globalTabLayout = client_tab_layout::Layout::Vertical;
+      const auto before = processRequests, passed = processOraclePasses;
+      processOracle = [&] {
+        return Read(native) == expected && Snapshot(Client(L"Beta")) == beta &&
+               NotesUnchanged(original);
+      };
+      HANDLE observer = CreateFileW(directory.c_str(), FILE_ADD_FILE,
+          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+          OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+      Require(observer != INVALID_HANDLE_VALUE, "Cannot open the synthetic client folder");
+      BrowserKind selected = browser;
+      std::wstring error;
+      const auto pid = LaunchProfile(L"Alpha", false, false, selected, {}, nullptr,
+                                     nullptr, nullptr, &error);
+      CloseHandle(observer);
+      processOracle = {};
+      std::cout << "STARTUP_FOLDER level=" << level << " requests="
+                << processRequests - before << '\n';
+      Check(!pid && selected == browser && processRequests == before + 1 &&
+                processOraclePasses == passed + 1 && Read(native) == expected,
+            "A compatible writer permits both startup and layout edits before one intercepted launch");
+      Check(Snapshot(Client(L"Beta")) == beta && NotesUnchanged(original) &&
+                Read(native.parent_path() / L"Cookies") == "PRIVATE cookies binary sentinel" &&
+                Read(native.parent_path() / L"Sessions" / L"Session_1") == "PRIVATE retained session",
+            "The other client, Notes, cookies and saved browser session remain byte-exact");
+    }
+  }
+
+  Seed();
+  BrowserKind browser = BrowserKind::Chrome;
+  const auto native = NativeFile(browser);
+  Put(native, "{\"profile\":{\"exited_cleanly\":false}}");
+  const auto alpha = Snapshot(Client()), beta = Snapshot(Client(L"Beta"));
+  const auto before = processRequests, dialogs = notices;
+  HANDLE exclusive = CreateFileW(native.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+                                 nullptr, OPEN_EXISTING, 0, nullptr);
+  Require(exclusive != INVALID_HANDLE_VALUE, "Cannot lock the private Preferences file");
+  std::wstring error;
+  const auto pid = LaunchProfile(L"Alpha", false, false, browser, {}, nullptr,
+                                 nullptr, nullptr, &error);
+  CloseHandle(exclusive);
+  Check(!pid && processRequests == before && dialogs == notices &&
+            error.find(L"Windows error 32") != std::wstring::npos &&
+            error.find(L"try again") != std::wstring::npos,
+        "A real file conflict returns one actionable launch failure without a worker dialog");
+  Check(Snapshot(Client()) == alpha && Snapshot(Client(L"Beta")) == beta,
+        "A busy Preferences file blocks launch before any client write");
+}
+
 static void LaunchCases(){
  for(BrowserKind browser:{BrowserKind::Edge,BrowserKind::Chrome,BrowserKind::Brave,BrowserKind::Firefox})for(bool vertical:{true,false}){
   Seed();const auto original=Snapshot(Client());const auto beta=Snapshot(Client(L"Beta"));const auto profile=Profile(browser);const auto native=NativeFile(browser);
@@ -379,7 +440,7 @@ int wmain(int argc,wchar_t **argv){std::vector<HWINEVENTHOOK>hooks;try{
  const auto child=[&](const wchar_t*kind,DWORD style){HWND result=CreateWindowExW(WS_EX_NOACTIVATE,kind,L"",WS_CHILD|style,0,0,100,24,g_hGui,nullptr,g_hInst,nullptr);Owned(result);return result;};
  g_hClientEdit=child(L"EDIT",ES_AUTOHSCROLL);g_hComboClient=child(L"COMBOBOX",CBS_DROPDOWN);g_hClientEditSurface=child(L"STATIC",0);g_hBtnClientIcon=child(L"BUTTON",0);g_hBtnClientDrop=child(L"BUTTON",0);g_hBtnGo=child(L"BUTTON",0);g_hBtnPin=child(L"BUTTON",0);g_hBtnRestoreTabs=child(L"BUTTON",0);g_hBtnConfig=child(L"BUTTON",0);g_hBtnTmpProf=child(L"BUTTON",0);g_hBtnCloseAll=child(L"BUTTON",0);g_hBtnNotes=child(L"BUTTON",0);
  LoadBakedThemesFromHeader();g_themeColors=g_aCustomThemes.front().colors;UpdateThemeBrushes();
- GlobalAndMenuCases();LaunchCases();SidecarSafetyCases();
+ GlobalAndMenuCases();StartupSharingCases();LaunchCases();SidecarSafetyCases();
  Check(processRequests==processOraclePasses&&processRequests>20&&processSnapshots>0,"Every requested native process was intercepted after its independent prepared-layout oracle passed; no OS browser process was created");
  Check(external==0&&foreignPaint==0,"No shell/tray/process-open/termination or foreign repaint reached its native boundary");
  DestroyWindow(g_hGui);g_hGui=nullptr;MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){Require(!((message.message>=WM_MOUSEFIRST&&message.message<=WM_MOUSELAST)||(message.message>=WM_KEYFIRST&&message.message<=WM_KEYLAST)),"Device input is outside this fixture");DispatchMessageW(&message);}

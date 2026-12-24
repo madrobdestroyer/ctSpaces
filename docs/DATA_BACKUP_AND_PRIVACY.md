@@ -1,6 +1,22 @@
 # Data, Backups, and Privacy
 
-Applies to ctSpaces 6.1.
+Applies to ctSpaces 6.3.6.0.
+
+## Startup and restore checks
+
+### When a profile cannot open
+
+The launcher can share a settings folder with a writer when it can verify
+the path and protect the file replacement. If a browser still has the
+settings file open for writing, close that browser normally and retry.
+Leave the client's existing browser data in place.
+
+### Before a restore
+
+Check that the backup is readable and that the destination can accommodate
+the incoming paths. ctSpaces checks these conditions before committing the
+restore. If it reports a recovery folder, keep that folder until you have
+confirmed your data is present.
 
 ## What Profile Separation Means
 
@@ -34,7 +50,7 @@ The important items are:
 | `Temp` | Disposable browser profile | One singleton across all browsers; removed before and after use |
 | `_DefBak` | Sanitizer-produced and integrity-tested starter recovery archives | Retained for recovery |
 | `Restore_Temp_<timestamp>` | Restore extraction staging area | Normally removed after restore |
-| `Sites_PreRestore_<timestamp>` | Entire prior `Sites` folder preserved before restore | Retained for recovery |
+| `R0000` through `RFFFF` | The entire prior `Sites` folder | Record the exact path displayed by restore. Older `Sites_PreRestore_<timestamp>` folders remain in place. |
 
 Existing legacy Chromium clients are not moved into the v2 tree. Their original client root is durably bound to the first selected Chromium browser and keeps all private data in place. If Firefox is selected first, it receives a clean nested slot and the legacy root remains unbound until a Chromium browser is selected. Additional browsers always receive separate clean nested slots.
 
@@ -96,6 +112,11 @@ Temporary browsing is not guaranteed secure deletion. Browser processes, antivir
 
 Store backup files in an approved protected location. Do not send them through ordinary chat or email unless your organization explicitly permits that handling.
 
+A valid Notes-only client can be included even if its `Browsers` folder is
+empty. If ctSpaces reports a file in use, close the program using that file
+and retry. If cleanup leaves a temporary archive or manifest, keep the path
+shown in the message until you have checked the saved backup.
+
 ## Restore Data
 
 `Restore Client Data` accepts current manifested `.7z` backups. It also accepts older `.zip` backups through a backward-compatible legacy path.
@@ -106,7 +127,7 @@ The restore process:
 2. Inspects a current backup for traversal/absolute/device paths, duplicates, unsafe item types, unreasonable item counts and declared sizes, and available staging space.
 3. Extracts into a fresh `Restore_Temp_<unique-token>` directory while checking archive integrity. Temporary extraction and verification support longer paths without raising the final client-folder limits.
 4. Verifies the ctSpaces manifest and profile count.
-5. Moves the current `Sites` folder to `Sites_PreRestore_<timestamp>`.
+5. Moves the current `Sites` folder to an unused name in the same directory, such as `R7A2F`. Each name consists of `R` and four hexadecimal digits.
 6. Moves the staged data into place and rolls back the folder swap if replacement fails.
 
 The pre-restore folder is intentionally retained. After the restored clients have been checked, a maintainer can archive or remove old pre-restore folders according to the organization's retention policy.
@@ -137,7 +158,7 @@ The `Auto-fetch Icon` command sends the domain entered by the user to Google's S
 When data appears missing, stop making destructive changes and check in this order:
 
 1. The current `Sites\<ClientName>` folder.
-2. A recent `Sites_PreRestore_<timestamp>` folder.
+2. The exact pre-restore folder shown by ctSpaces, such as `R7A2F`. Its name does not indicate its age. Older versions used `Sites_PreRestore_<timestamp>`.
 3. A user-created ctSpaces `.7z` backup or an older backup ZIP.
 4. `_DefBak` only when recovering the new-client starter, not a client profile.
 

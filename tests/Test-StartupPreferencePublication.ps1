@@ -36,5 +36,5 @@ $null=Invoke-HiddenPreferenceTool $msbuild @((Join-Path $PSScriptRoot 'StartupPr
 Assert-SourceUnchanged
 $native=Invoke-HiddenPreferenceTool (Join-Path $output 'StartupPreferencePublicationTests.exe') @((Join-Path $artifacts 'fixtures')) (Join-Path $artifacts 'native.log')
 Assert-SourceUnchanged
-if($native-notmatch 'Startup preference publication: 107 checks, 20 adapter scenarios, 0 failures; actual HWND/input/foreground/clipboard/browser/network=0\.') {throw 'The complete private native preference publication scope was not confirmed.'}
+if($native-notmatch 'Startup preference publication: 215 checks, 40 adapter scenarios, 0 failures; actual HWND/input/foreground/clipboard/browser/network=0\.') {throw 'The complete private native preference publication scope was not confirmed.'}
 Write-Output $native
