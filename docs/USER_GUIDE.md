@@ -1,7 +1,7 @@
 # ctSpaces User Guide
 
-Applies to ctSpaces 6.3.6.0. See the [release notes](../RELEASE_NOTES_6.3.6.0.md)
-and [release validation](RELEASE_VALIDATION_6.3.6.0.md) for this release's changes,
+Applies to ctSpaces 6.4.0.0. See the [release notes](../RELEASE_NOTES_6.4.0.0.md)
+and [release validation](RELEASE_VALIDATION_6.4.0.0.md) for this release's changes,
 completed checks and known limits.
 
 ## When just one profile reports Windows error 32
@@ -10,7 +10,7 @@ An Edge, Chrome or Brave profile may need its startup settings updated while
 other clients are already up to date. Older builds could get stuck at that
 step if a different program had a folder open for writing.
 
-Update to **6.3.6.0**, then reopen the same client with the same browser.
+Update to **6.4.0.0**, then reopen the same client with the same browser.
 If Windows still reports a sharing conflict, close the browser for that
 client, wait a few seconds and try again. Leave the client folder and its
 `Preferences` file intact. If it keeps happening, record the full message,
@@ -265,6 +265,19 @@ Click a pinned client to open it in the currently selected browser. If that clie
 
 Drag visible pins left or right to put them in your preferred order. The order is saved automatically. Dragging a visible pin onto an open area of the Windows Desktop creates that client's desktop shortcut.
 
+## Save work links for a client
+
+Select an existing client and choose **Add link**. Enter a label and URL,
+choose **This client only** or **All clients**, then choose **Save changes**.
+Use **Configure links** in the menu to edit the list. Saved links always
+use the regular browser shared with Notes. The browser selector controls
+the client's separate profile.
+
+Use **Options → Manage clients** to filter clients and see storage,
+browser profiles, Notes and links. The highlighted row controls the
+details. Checkboxes control which clients you back up or share.
+See [client links and transfers](CLIENT_LINKS_AND_TRANSFERS.md).
+
 ## Open A Copied Link In A Client
 
 1. Copy a complete `http://` or `https://` website address.
@@ -406,28 +419,43 @@ Do not sign into a real client account while editing the Default profile. Accoun
 
 ## Back Up All Clients
 
-1. Open Settings and select `Back Up All Client Data`.
+From **Manage clients**, check the clients, select **Share**, then choose
+**Full profile backup (.7z)** to include profiles, session files, Notes and
+all links. Use **Restore backup** to open it. **Setup only** leaves out
+browser data and Notes. Both options keep your selection as you switch.
+
+1. Choose **Options → Back up clients**.
 2. Every client starts checked, including archived clients. Uncheck any clients you want to leave out. Search to find names quickly; searching keeps your selections. While filtered, **Select shown** and **Clear shown** affect only the visible results.
 3. Close browsers using the selected clients, including any started manually with a ctSpaces profile path. Browsers for excluded clients may remain open.
 4. Choose **Choose location...** and save the `.7z` backup. At least one client must be selected; Cancel starts no backup.
 
 Backup is blocked if a selected client's browser is using its profile, or if relevant process inspection is uncertain. The selection applies to this backup only; it does not delete, archive, or change any client's data.
 
-The default filename includes the date and time. The backup includes each selected client’s Notes and any existing browser profile data, including caches and stored site data. You can select clients that have only Notes. A few clients can therefore contain many files and take time to back up. The progress window identifies scanning, compression, source rechecking, archive integrity verification, and final saving. Compression and verification show separate percentages. Scanning shows the number of items and bytes found. Elapsed time is shown while reports arrive.
+The default filename includes the date and time. The backup includes saved links, the all-client list, each selected client’s Notes and any existing browser profile data, including caches and stored site data. You can select clients that have only Notes. A few clients can therefore contain many files and take time to back up. The progress window identifies scanning, compression, source rechecking, archive integrity verification, and final saving. Compression and verification show separate percentages. Scanning shows the number of items and bytes found. Elapsed time is shown while reports arrive.
 
 ctSpaces writes to a temporary file, verifies the selected client list, manifest, and archive integrity, and only then places the verified backup at the selected location. An existing destination stays intact if creation or validation fails. Backups may contain sensitive client browser data. Store them appropriately.
 
 ## Restore A Backup
 
 1. Close every supported browser process using a ctSpaces client profile, including one started manually with a ctSpaces profile path.
-2. Open Settings and select `Restore Client Data`.
-3. Select a validated ctSpaces `.7z` backup and confirm the restore. Older `.zip` backups can still be selected for compatibility.
+2. Choose **Options → Restore backup**.
+3. Select a verified `.7z` or supported older `.zip` backup. Review the clients and links.
+4. Choose merge or full replacement, then check the summary before confirming.
 
 Restore is blocked if ctSpaces detects any supported browser process using a profile below `Sites`, or if a relevant process cannot be inspected reliably.
 
-Before replacing the current `Sites` folder, ctSpaces checks the archive paths and size, extracts into a staging folder, verifies the embedded manifest and profile count, and moves the current data to a recovery folder such as `R7A2F`. Record the exact path that ctSpaces shows. The name does not give the date. Older `Sites_PreRestore_...` folders remain available. A damaged or invalid backup never replaces the current `Sites` folder.
+For full replacement, before replacing the current `Sites` folder, ctSpaces checks the archive paths and size, extracts into a staging folder, verifies the embedded manifest and profile count, and moves the current data to a recovery folder such as `R7A2F`. Record the exact path that ctSpaces shows. The name does not give the date. Older `Sites_PreRestore_...` folders remain available. A damaged or invalid backup never replaces the current `Sites` folder.
 
-Restore replaces the active client collection with the clients in the backup; it does not merge collections. If you left clients out of that backup, those clients will be absent from the restored active list. Their current data remains in the pre-restore safety folder with the rest of the previous collection. The confirmation explains this before restore starts.
+**Merge with current clients** keeps existing matches by default. Choose
+**Replace this client** or **Keep both** for an individual match. You can
+skip a new client. **Replace entire collection** requires confirmation and
+removes clients missing from the backup from the active collection. Replaced
+data goes to a recovery folder.
+
+**Add missing all-client links** preserves existing shared names. To onboard a
+teammate without browser files, use **Manage clients → Share → Setup only** and
+review the URLs. The [transfer guide](CLIENT_LINKS_AND_TRANSFERS.md) explains
+what each file includes.
 
 Browser security can tie some passwords or cookies to a Windows user or computer. A ctSpaces backup preserves the files but cannot guarantee that every protected sign-in will work on a different computer.
 

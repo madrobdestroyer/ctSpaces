@@ -1,7 +1,7 @@
 # Using Client Notes, step by step
 
-Applies to ctSpaces 6.3.6.0. See the [User Guide](USER_GUIDE.md) for current
-controls and [release validation](RELEASE_VALIDATION_6.3.6.0.md) for test scope.
+Applies to ctSpaces 6.4.0.0. See the [User Guide](USER_GUIDE.md) for current
+controls and [release validation](RELEASE_VALIDATION_6.4.0.0.md) for test scope.
 
 The in-app guide has fourteen topics, including quick capture, searchable More actions,
 status/tags and sorting, snippets/work logs, and selecting/exporting several notes.
@@ -16,6 +16,8 @@ selector. Reading the walkthrough does not change your notes.
 
 The screenshots show a disposable example client in a dark theme. Your notes
 use your selected app theme. Notes save locally with their client.
+
+The work browser you select in Notes also opens [saved client links](CLIENT_LINKS_AND_TRANSFERS.md#save-a-client-link). Changing it in **Configure links** updates the same preference.
 
 ## Links in Notes
 

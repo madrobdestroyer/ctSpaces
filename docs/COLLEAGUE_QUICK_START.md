@@ -1,6 +1,7 @@
 # ctSpaces: Quick Start for Colleagues
 
-Updating from 6.3.5.0? See the [6.3.6.0 update instructions](../RELEASE_NOTES_6.3.6.0.md). If only one client showed Windows error 32, update first and try the same client again. Keep its existing profile.
+See the [6.4.0.0 update instructions](../RELEASE_NOTES_6.4.0.0.md).
+Choose a matching client with **Down**, then press **Enter** to open it.
 
 ctSpaces opens separate browser spaces for each client. It is designed for
 ordinary per-user Windows use; no administrator installation is required.
@@ -70,20 +71,37 @@ shortcuts alone.
 Pin a client to make it easy to open. A pinned client can also open a copied
 `http://` or `https://` link in the selected client/browser slot.
 
+## Keep work links outside the client session
+
+Select a client, choose **Add link** and paste its work URL. Pick **This
+client only** or **All clients** and save. Click the button to open the
+menu. Saved links use the same regular browser as Notes.
+
+For a new teammate, choose **Options → Manage clients**, check the clients,
+then choose **Share → Setup only**. Review the URLs and send the `.ctsetup` through
+an approved channel. **Import setup** skips existing clients. The new
+teammate signs in with their own account.
+
 ## Back up and restore
+
+For a full profile, select **Manage clients → Share → Full profile backup**
+and use **Restore backup** to read the `.7z`. Stored session files travel
+with the profile. The browser or website may ask you to sign in again.
 
 For a backup, close browsers using the selected clients. For a restore,
 close browsers using any ctSpaces client, including windows you opened
 manually with that profile.
 
-- **Back Up All Client Data** creates a verified `.7z` archive of the selected
-  clients. You can include Notes-only clients. The archive may contain
-  cookies, active sessions, history, bookmarks and saved credentials.
-- **Restore Client Data** accepts current `.7z` and older `.zip` backups.
-  Restore replaces the entire client collection. If you restore a partial
-  backup, omitted clients stay in the recovery folder shown after restore.
-  Its name looks like `R7A2F`. Save the exact path shown by ctSpaces.
-  Check the contents of the backup before confirming.
+- **Back up clients** saves selected clients, Notes, links and browser data
+  in a verified `.7z` file. Close the selected clients' browsers. Protect
+  the backup because it may contain private information.
+- **Restore backup** accepts `.7z` and supported older `.zip` files. Close
+  all client browsers, then review the list. Merge adds missing clients
+  and keeps current ones. Replacing the entire collection removes clients
+  absent from the backup from the active list. Save the recovery path
+  shown after a replacement.
+
+See [links and transfers](CLIENT_LINKS_AND_TRANSFERS.md) for the available choices.
 
 Keep important backups and recovery copies until the restored data has been
 checked. Backups are not encrypted by ctSpaces.

@@ -4,7 +4,9 @@
 #include <cstddef>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace config_persistence {
@@ -57,10 +59,14 @@ bool MutateIniFileAtomically(const std::filesystem::path &configPath,
 // An existing directory writer can coexist on NTFS only while a verified
 // direct child prevents redirection. Delete sharing is never granted on the
 // pinned directories. A missing target is created only when allowCreate is true.
+// For a first save, callers may supply known direct sibling names that can
+// bridge the shared parent to its guard file. By default only the target
+// itself is eligible. Busy or invalid existing files never use a sibling.
 bool MutateRawFileAtomically(const std::filesystem::path &path,
                              const IniStageMutation &mutation,
                              size_t maximumBytes, bool allowCreate,
-                             std::wstring *errorDetails = nullptr);
+                             std::wstring *errorDetails = nullptr,
+                             std::span<const std::wstring_view> creationAnchors = {});
 
 // Rejects the entire batch before staging if a field contains a line break,
 // embedded NUL or incomplete UTF-16 character. Names cannot be empty or

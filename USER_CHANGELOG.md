@@ -1,5 +1,14 @@
 # ctSpaces 6.3 What's New
 
+## 6.4.0.0 client links, Manage clients and selective restore
+
+- Save client-specific or shared links and open them in your regular work browser.
+- Find a client by name or state, see storage and profiles, and select clients for backup or sharing.
+- Preview a backup and choose which clients to add, keep or replace. Review the shared links before importing them.
+- Choose **Full profile backup** or **Setup only** from Share. A setup includes names, icons, browser choices and optional links. Existing clients stay in place on import.
+
+See the [update instructions](RELEASE_NOTES_6.4.0.0.md) and [transfer guide](docs/CLIENT_LINKS_AND_TRANSFERS.md).
+
 ## 6.3.6.0 client search, profile startup and recovery
 
 - Down and Up now fill in the full name of a matching client. Enter opens

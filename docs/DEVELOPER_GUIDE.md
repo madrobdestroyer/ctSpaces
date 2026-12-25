@@ -1,8 +1,20 @@
 # Developer Guide
 
-Applies to ctSpaces 6.3.6.0. For changes since 6.1.1.0, see
+Applies to ctSpaces 6.4.0.0. For changes since 6.1.1.0, see
 [the change list](CHANGES_SINCE_6.1.1.0.md) and
-[release validation](RELEASE_VALIDATION_6.3.6.0.md) for completed checks and limits.
+[release validation](RELEASE_VALIDATION_6.4.0.0.md) for completed checks and limits.
+
+## Client links and transfers
+
+See [links and transfers](CLIENT_LINKS_AND_TRANSFERS.md) for the user workflow.
+
+- `ClientLinks.h` validates bounded, length-prefixed UTF-8 link records. The two `ctSpaces-client-links` files live under a selected client and the data root. `ClientLinksUi.inl` draws one launcher button and routes menu, manager and test actions through the Notes work-browser dispatcher. Keep that route separate from opening a copied address inside a client.
+- For a first link or manager-browser save, `ConfigPersistence` may use a known direct child of the same directory when an existing NTFS handle requires write sharing. The child is opened without delete sharing and verified against the pinned parent before the temporary guard is created. A missing or unverified child stops the operation. Existing targets, general settings, browser files and setup exports retain their target-only checks.
+- `ClientManagerUi.inl` shares the backup picker and its underlying checked rows. The sidebar follows the focused row. The manager's browser choice lives in `ctSpaces-setup-browser` under the client. The work-browser preference stays on the PC.
+- `ClientTransferUi.inl` handles review, conflict choices and confirmation. Share defaults to setup only. Selecting full profile backup sends the checked names to `ExportChosenClients`, the existing verified archive path. `ClientSetup.h` uses a metadata allowlist for `.ctsetup` and regenerates the icon from rendered pixels. A setup may only add clients. It does not promote arbitrary package paths.
+- The optional `allClientLinks` manifest value in a validated backup carries the shared list. Existing v1 backups omit it. Replace-all uses the collection commit path. Selective restore uses `BackupMerge.inl` to bind the stage, review targets, move directories without overwriting unrelated names, recheck installed trees and reverse moves after a failure. A shared-list update is separately guarded and written after promotion. If that write fails, the completion message distinguishes installed clients from links still needing attention.
+- A partial restore maps selected and renamed destinations against the sealed inventory before closing Notes. `PlanMerge` enforces the same Windows path limits when committing the planned moves.
+- Run the [client links regression checks](../qa/README.md#client-links-and-transfers) after changing these paths.
 
 ## Client selection
 
@@ -37,7 +49,7 @@ checks still apply.
 Build and run `BrowserPreferencesJsonTests`, `BrowserTabLayoutUiTests` and
 `StartupPreferencePublicationTests` when changing this path. Keep the last
 test's scratch directory under the workspace build directory. The
-[validation report](RELEASE_VALIDATION_6.3.6.0.md) distinguishes intercepted
+[validation report](RELEASE_VALIDATION_6.4.0.0.md) distinguishes intercepted
 launches from live browser tests.
 
 ## Technology
@@ -320,7 +332,7 @@ Explorer caches `PKEY_AppUserModel_RelaunchIconResource`. Do not point different
 
 The starter archive and current all-client backups use the bundled in-process 7-Zip code. New backups contain a root-level `ctSpacesBackup.manifest` plus the top-level `Sites` folder. Creation fails if a source file is skipped, then inspects and fully CRC-tests the staged archive before atomically replacing the selected destination.
 
-Current restore inspects traversal/absolute/device paths, case-insensitive duplicates, item types, entry count, declared expanded size, links/reparse points, and free disk space before extraction. It validates CRCs during staging, checks the manifest and profile count, moves the current `Sites` aside, installs the restored folder, and attempts rollback if the swap fails. `UniqueRecoveryPath` selects `R` followed by four uppercase hexadecimal digits. It keeps the replacement name the same length as `Sites` to avoid pushing valid paths past their limit. Restore reports the exact retained folder. Existing `Sites_PreRestore_<timestamp>` folders remain untouched. Older `.zip` files use an explicit System32 Windows PowerShell compatibility path and are normalized into the same transactional staging layout.
+Current restore inspects traversal/absolute/device paths, case-insensitive duplicates, item types, entry count, declared expanded size, links/reparse points, and free disk space before extraction. It validates CRCs during staging, checks the manifest and profile count, then previews the selected actions. Merge moves only selected client folders. Full replacement moves the previous `Sites` aside and installs the restored collection. Both attempt recovery after a failed move. `UniqueRecoveryPath` selects `R` followed by four uppercase hexadecimal digits. It keeps the replacement name the same length as `Sites` to avoid pushing valid paths past their limit. Restore reports the exact retained folder. Existing `Sites_PreRestore_<timestamp>` folders remain untouched. Older `.zip` files use an explicit System32 Windows PowerShell compatibility path and are normalized into the same transactional staging layout.
 
 Restore-only Win32 I/O uses extended absolute paths for temporary extraction,
 ownership binding, verification and owned cleanup. Inventory names stay in
@@ -445,7 +457,7 @@ remain unchanged. Run it serially with the other GUI tests.
 ## Release Checklist
 
 The checklist describes the available test and release steps. For the exact
-scope of 6.3.6.0, see [the validation report](RELEASE_VALIDATION_6.3.6.0.md).
+scope of 6.4.0.0, see [the validation report](RELEASE_VALIDATION_6.4.0.0.md).
 Keep browser and interactive tests separate from background checks.
 
 UI feedback and bug-fix iterations do not automatically trigger version changes
@@ -455,7 +467,7 @@ version once for that release; never increment it for each build, test attempt,
 or user-reported issue. Review builds must use a separate output directory so
 published packages remain intact.
 
-1. Set the four-part Windows release version consistently in the numeric, narrow and wide definitions in `version.h`. The short display label can remain `6.3` across patch releases; change it only when the intended visible release label changes.
+1. Set the four-part Windows release version consistently in the numeric, narrow and wide definitions in `version.h`. The short display label can remain `6.4` across patch releases; change it only when the intended visible release label changes.
 2. Update `README.md`, `USER_CHANGELOG.md`, this developer guide, and the versioned release-validation report.
 3. Build `Release|x64` and confirm zero warnings and errors.
 4. Run the full non-browser test block above, including both Default sanitizers, BrowserPreferencesJson, ConfigPersistence, archive round-trip, workflow, rename/shortcut transactions, shortcut filename boundaries, Restore-tabs, and external-profile-use checks.
@@ -557,7 +569,6 @@ and snippets retain a separate 256-entry guard. Name and identity validation use
 sets rather than quadratic scans; name ordering uses the same case-insensitive
 CompareStringOrdinal semantics as equality. Full-count storage round trips,
 overflow rejection, and duplicate/malformed input remain covered.
-
 
 `NotesTemplatesUi.inl` owns a template draft separately from client notes. The
 combined manager edits names, hints and RichEdit content directly; Save uses the

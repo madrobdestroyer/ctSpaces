@@ -201,16 +201,19 @@ const std::vector<Topic> kTopics = {
      L"Existing backup files are retained. Single-client Delete and Vacuum "
      L"already existed and are not the announced additions."},
     {L"backup_restore", 1, L"Back up and restore",
-     L"Options > Back Up All Client Data or Restore Client Data",
-     L"Close all client browsers before backup or restore, including matching "
-     L"profiles started outside ctSpaces. A .7z backup contains sensitive "
-     L"browser-profile data and is not encrypted by ctSpaces; protect the file "
-     L"accordingly.\r\n\r\n"
-     L"Restore validates current .7z backups and supported older .zip backups "
-     L"before replacing the entire live client collection; restore is not a "
-     L"merge. The prior collection is retained in a "
-     L"Sites_PreRestore recovery folder when possible. Browser- or Windows-"
-     L"protected sign-ins may not work after moving data to another computer.",
+     L"Options > Manage clients, Back up clients, Import setup or Restore backup",
+     L"Select a client in the launcher and choose Add link. Save a name and web address for this client or for all clients. "
+     L"The single links button shows your first link and opens the full menu. Saved links and Test link use the regular "
+     L"work browser set in Notes, outside the selected client's browser profile.\r\n\r\n"
+     L"In Manage clients, check the clients and choose Share. Setup only saves names, icons, browser choices and optional links "
+     L"to a .ctsetup file. Review the addresses for private details. Import setup adds missing clients and skips existing "
+     L"ones. Each new client needs a fresh sign-in.\r\n\r\n"
+     L"Share > Full profile backup saves the same .7z as Back up selected. Close selected browsers first. It includes Notes, "
+     L"links, session files and sensitive browser data. Store it securely. This file is unencrypted. Windows or the browser may prevent "
+     L"sign-ins from working on a different PC.\r\n\r\n"
+     L"Close all client browsers before Restore backup. Review .7z or older .zip files. Merge adds missing clients and keeps current "
+     L"matches unless you choose Replace this client or Keep both. Replace all also removes clients absent from the backup "
+     L"from the active collection. Replaced profiles move to a recovery folder first.",
      0, false},
     {L"appearance", 3, L"Themes and keyboard",
      L"Options > Themes, and standard keyboard navigation",

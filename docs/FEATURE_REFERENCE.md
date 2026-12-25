@@ -1,7 +1,7 @@
 # ctSpaces Feature Reference
 
-Applies to ctSpaces 6.3.6.0. The [User Guide](USER_GUIDE.md) explains everyday
-workflows. The [release validation](RELEASE_VALIDATION_6.3.6.0.md) records completed
+Applies to ctSpaces 6.4.0.0. The [User Guide](USER_GUIDE.md) explains everyday
+workflows. The [release validation](RELEASE_VALIDATION_6.4.0.0.md) records completed
 checks and known limits. Historical release reports retain their original scope.
 
 ## When just one profile reports Windows error 32
@@ -10,7 +10,7 @@ An Edge, Chrome or Brave profile may need its startup settings updated while
 other clients are already up to date. Older builds could get stuck at that
 step if a different program had a folder open for writing.
 
-Update to **6.3.6.0**, then reopen the same client with the same browser.
+Update to **6.4.0.0**, then reopen the same client with the same browser.
 If Windows still reports a sharing conflict, close the browser for that
 client, wait a few seconds and try again. Leave the client folder and its
 `Preferences` file intact. If it keeps happening, record the full message,
@@ -116,10 +116,17 @@ Dropping a visible pinned client on the Windows Desktop creates one `.lnk` launc
 | Themes | No | Yes | Previews and saves the launcher theme. |
 | Client name first in window titles | No | Yes | Toggles whether ctSpaces browser titles begin with the client name for easier Alt+Tab identification and refreshes already-open client windows. |
 | Browser Selection | No | Yes | Changes the saved default browser for the next launch; each client/browser slot remains independent. |
-| Back Up All Client Data | No | Selected client profiles must be closed; indeterminate relevant process inspection also blocks it | Starts with every client checked, including archived clients. Choose which clients to include in the verified manifested `.7z` backup. Excluded clients may remain open. |
-| Restore Client Data | No | No supported browser process may be using a profile below `Sites`; indeterminate inspection also blocks it | Validates and stages a backup before transactionally replacing `Sites`; older ZIP backups remain supported. |
+| Back up clients | No | Selected client profiles must be closed; indeterminate relevant process inspection also blocks it | Starts with every client checked, including archived clients. Choose which clients to include in the verified manifested `.7z` backup. Excluded clients may remain open. |
+| Restore backup | No | No supported browser process may be using a profile below `Sites`; indeterminate inspection also blocks it | Validates and stages a backup before transactionally replacing `Sites`; older ZIP backups remain supported. |
 | Quick tour | No | Yes | Highlights real launcher controls in a read-only, manually navigated overlay without performing their actions. |
 | About | No | Yes | Shows product, version, author, and project information. |
+
+## Client links and Manage clients
+
+- Select an existing active client to add a link. Click anywhere on the saved-link button to open its menu. Choose **Configure links** to set a label, icon, URL, scope and preferred link.
+- Saved links, including **Test link**, open in the work browser selected in Notes. **Open copied link** is a separate command that uses the client browser.
+- **Options → Manage clients** shows client state, activity, storage, browser profiles and saved links. Highlight a row for details. Check rows and choose **Share** for **Setup only** or **Full profile backup**.
+- **Import setup** adds missing clients and skips existing matches. See [links and transfers](CLIENT_LINKS_AND_TRANSFERS.md).
 
 ## Client Notes
 
@@ -309,7 +316,7 @@ ctSpaces includes:
 - Requires the selected clients' browser profiles to be closed. An unreadable or indeterminate relevant process blocks export; excluded clients may remain open.
 - Repeats the selected clients' external profile-use check immediately before archive creation.
 - Uses the bundled in-process 7-Zip engine.
-- Adds a root manifest and top-level `Sites` folder containing the selected complete client containers, including their Notes and browser data.
+- Adds a root manifest and top-level `Sites` folder containing the selected complete client containers, including their Notes, links and browser data. The manifest can carry the shared link list.
 - Fails if any source file is skipped, then inspects and CRC-tests the staged archive before saving it atomically.
 - Suggests a timestamped `ctSpaces_Backup_...7z` filename.
 
@@ -320,14 +327,15 @@ ctSpaces includes:
 - Rejects traversal, absolute/device paths, case-insensitive duplicates, links/reparse points, unexpected item types, and unsafe declared sizes before committing extracted data.
 - Extracts into a temporary folder while checking archive integrity, then validates the ctSpaces manifest and profile count.
 - Accepts older ZIP backups through a Windows PowerShell compatibility path and normalizes them into the same staging layout.
-- Keeps the current `Sites` folder under a short name such as `R7A2F` before replacement. Record the recovery path displayed by restore. Older `Sites_PreRestore_<timestamp>` copies remain in place.
+- Merge adds missing clients by default. For each match you can keep the existing client, replace it or keep both copies. The shared-link option adds missing names.
+- Full replacement keeps the previous `Sites` folder under a short name such as `R7A2F`. Record the exact recovery path after replacement.
 - Attempts rollback if the folder swap fails.
 
 ## Installation And Updates
 
 - Per-user install under `%LOCALAPPDATA%`; administrator rights are not required for the normal path.
 - Optional Start Menu, Desktop, and current-user startup entries.
-- A short display label `6.3`, backed by the current four-part Windows version `6.3.6.0` used for install/update comparisons.
+- A short display label `6.4`, backed by the current four-part Windows version `6.4.0.0` used for install/update comparisons.
 - Newer, same-version, and older external copies have distinct prompts.
 - Updates stage the new executable beside the installed copy and retry replacement.
 - Relaunch waits for the updater process to exit before acquiring the single-instance mutex.
@@ -344,9 +352,9 @@ ctSpaces includes:
 ## Current Boundaries
 
 - The browser selector is a saved global default for the next launch, while every client keeps independent per-browser profile slots.
-- Backup can include all or selected clients. Restore replaces the complete current `Sites` collection with the archive's contents; it does not merge selected clients into the live collection. Current data is retained in a pre-restore recovery folder first.
+- Backups can include all or selected clients. Merge works on complete client folders. It cannot combine the contents of two browsers or notebooks.
 - There is no built-in uninstaller or automatic internet update checker.
-- There is no profile search, tagging, or size display. Client activity dates are recorded for manual three-month cleanup; the normal selector does not display them.
+- Manage clients offers search, status filters, storage size and last-used information. The normal selector stays compact.
 - Profile separation is organizational browser-profile isolation, not an operating-system sandbox, encryption boundary, or malware isolation.
 - Browser-protected credentials may not remain usable after moving a profile to another Windows account or computer.
 - Auto-fetch depends on an external favicon service.

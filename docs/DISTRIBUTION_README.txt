@@ -1,12 +1,13 @@
-ctSpaces 6.3.5.0 - Coworker release
-Cumulative changes since the team's 6.1.1.0 version
+ctSpaces 6.4.0.0 for Windows x64
 
-The runtime ZIP contains exactly one file: ctSpaces.exe. This readme, guides,
-release history, source and license notices remain in the GitHub repository.
+The ZIP contains one file, ctSpaces.exe. See the GitHub release for checksums.
 
-6.3.5.0 fixes valid backups failing when temporary extraction paths are longer
-than their final client locations. It improves extraction error details and
-handles an extraction allocation failure safely. The backup format is unchanged.
+Use Add link beside the browser selector to save a client page or a shared
+work sign-in page. Saved links open in the regular work browser used by Notes.
+Select clients in Manage clients and click Share. Choose Full profile backup
+for a .7z with browser files, or Setup only to set up a teammate.
+Review URLs before sharing. Import setup skips clients that already exist.
+The new teammate signs in separately.
 
 1. Make a full client backup before updating, then close the old application.
 2. Extract the ZIP to a folder.
@@ -38,10 +39,10 @@ Restore OFF starts a new session; the older saved tabs are not reopened.
 Cookies, sign-ins and other profile data remain. With Restore ON, Edge reopens
 the saved session's layout rather than changing that old window's layout.
 
-Back Up All Client Data now lets you leave clients out and shows progress by
-stage. Restore replaces the active client collection; it does not merge it.
-The previous collection is kept in a pre-restore safety folder. A client left
-out of the backup will not appear in that restored active collection.
+Back up clients includes selected profiles, Notes, saved links and browser
+data. Protect the backup. Restore backup starts with a merge. You can keep,
+replace or duplicate individual matches. Full replacement removes clients
+absent from the backup from the active collection. Record the recovery path.
 
 Existing notes remain readable, but saving uses a notebook format that
 6.1.1.0 cannot read. Keep a backup before downgrading. Notes

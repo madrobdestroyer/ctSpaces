@@ -39,6 +39,7 @@ struct RestoreValidationSnapshot {
   fs::path root;
   fs::path payload;
   unsigned long long profiles = 0;
+  std::string sharedLinks;
   std::vector<RestoreValidationEntry> entries;
 };
 
@@ -341,12 +342,14 @@ bool IsRealDirectory(const fs::path &path) {
 }
 
 Result ResolveBackupPaths(const fs::path &sitesDir, const fs::path &destination,
-                          fs::path &absoluteSites, fs::path &absoluteDestination) {
+                          fs::path &absoluteSites, fs::path &absoluteDestination,bool setup=false) {
   if (!TryNormalizeAbsolute(sitesDir, absoluteSites) ||
       !IsRealDirectory(absoluteSites))
     return Failure(HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND),
                    L"The Sites folder does not exist as a real local directory.");
-  if (_wcsicmp(destination.extension().c_str(), L".7z") != 0)
+  if (setup && _wcsicmp(destination.extension().c_str(),L".ctsetup")!=0)
+    return Failure(E_INVALIDARG,L"Setup files must use the .ctsetup extension.");
+  if (!setup && _wcsicmp(destination.extension().c_str(), L".7z") != 0)
     return Failure(E_INVALIDARG,
                    L"New ctSpaces backups must use the .7z extension.");
 
@@ -734,6 +737,7 @@ bool SameRestoreTree(const std::vector<RestoreValidationEntry> &left,
 }
 Result VerifyRestoreSnapshot(const StagedRestore &staged, bool boundRoots = false) {
   if (!staged.validation || staged.profileCount != staged.validation->profiles ||
+      staged.sharedLinks != staged.validation->sharedLinks ||
       staged.stagingRoot != staged.validation->root || staged.payloadDir != staged.validation->payload ||
       !IsRealDirectory(staged.stagingRoot) || !IsRealDirectory(staged.payloadDir))
     return Failure(E_INVALIDARG, L"The staged restore is unsealed or its real roots changed after validation.");
@@ -906,7 +910,8 @@ std::string UtcTimestamp() {
 
 Result WriteManifest(const fs::path &manifestPath, const char *appVersion,
                      unsigned long long profileCount, bool &fileCreated,
-                     BY_HANDLE_FILE_INFORMATION &identity,std::string& expectedContents) {
+                     BY_HANDLE_FILE_INFORMATION &identity,std::string& expectedContents,
+                     std::string_view sharedLinks) {
   fileCreated = false;
   if (!appVersion || !*appVersion)
     return Failure(E_INVALIDARG, L"The application version is missing.");
@@ -928,6 +933,19 @@ Result WriteManifest(const fs::path &manifestPath, const char *appVersion,
       "format=ctSpaces-backup\nformatVersion=1\nappVersion={}\n"
       "createdUtc={}\nprofileCount={}\npayload=Sites\n",
       appVersion, UtcTimestamp(), profileCount);
+  if(!sharedLinks.empty()) {
+    if(sharedLinks.size()>kMaxSharedLinksBytes)
+      return Failure(E_INVALIDARG,L"The all-client link list exceeds the backup limit.");
+    constexpr char hex[]="0123456789abcdef";
+    expectedContents+="allClientLinks=";
+    for(unsigned char byte:sharedLinks) {
+      expectedContents.push_back(hex[byte>>4]);
+      expectedContents.push_back(hex[byte&15]);
+    }
+    expectedContents.push_back('\n');
+  }
+  if(expectedContents.size()>kMaxManifestBytes)
+    return Failure(E_INVALIDARG,L"The backup manifest exceeds the restore limit.");
   const auto& contents=expectedContents;
   DWORD written = 0;
   if (contents.size() > MAXDWORD ||
@@ -957,7 +975,7 @@ Result VerifyBackupManifestBytes(HANDLE manifest,const std::string& expected) {
 }
 
 Result ReadManifest(const fs::path &manifestPath,
-                    unsigned long long &profileCount) {
+                    unsigned long long &profileCount, std::string &sharedLinks) {
   if (!fs::is_regular_file(manifestPath))
     return Failure(E_INVALIDARG,
                    L"This is not a validated ctSpaces backup: the manifest "
@@ -992,6 +1010,19 @@ Result ReadManifest(const fs::path &manifestPath,
     return Failure(E_INVALIDARG,
                    L"The backup manifest is missing required ctSpaces data.");
 
+  sharedLinks.clear();
+  if(const auto it=fields.find("allClientLinks");it!=fields.end()) {
+    const auto &hex=it->second;
+    if(hex.empty() || hex.size()%2 || hex.size()>kMaxSharedLinksBytes*2)
+      return Failure(E_INVALIDARG,L"The backup has an invalid all-client link field.");
+    for(size_t i=0;i<hex.size();i+=2) {
+      unsigned byte=0;
+      const auto result=std::from_chars(hex.data()+i,hex.data()+i+2,byte,16);
+      if(result.ec!=std::errc{} || result.ptr!=hex.data()+i+2)
+        return Failure(E_INVALIDARG,L"The backup has an invalid all-client link field.");
+      sharedLinks.push_back(static_cast<char>(byte));
+    }
+  }
   const std::string &countText = fields["profileCount"];
   const char *begin = countText.data();
   const char *end = begin + countText.size();
@@ -1088,7 +1119,7 @@ Result ValidateStagingRoot(const fs::path &stagingRoot,
 
   unsigned long long declaredProfiles = 0;
   Result manifestResult =
-      ReadManifest(stagingRoot / kManifestName, declaredProfiles);
+      ReadManifest(stagingRoot / kManifestName, declaredProfiles,stagedRestore.sharedLinks);
   if (!manifestResult.ok())
     return manifestResult;
 
@@ -1137,6 +1168,7 @@ Result CaptureStagedRestoreIdentity(StagedRestore &stagedRestore,bool protectedE
       return Failure(E_INVALIDARG, L"The staged restore profile count changed before identity capture.");
     auto snapshot = std::make_shared<RestoreValidationSnapshot>();
     snapshot->root = root; snapshot->payload = payload; snapshot->profiles = profiles;
+    snapshot->sharedLinks=stagedRestore.sharedLinks;
     const Result captured = CaptureRestoreTree(root, snapshot->entries,false,protectedExtraction);
     if (!captured.ok()) return captured;
     stagedRestore.stagingRoot = root; stagedRestore.payloadDir = payload;
@@ -1147,12 +1179,12 @@ Result CaptureStagedRestoreIdentity(StagedRestore &stagedRestore,bool protectedE
   }
 }
 
-Result ValidateBackupDestination(const fs::path &sitesDir,
-                                 const fs::path &destination) {
+static Result ValidateExportDestination(const fs::path &sitesDir,
+                                        const fs::path &destination,bool setup) {
   try {
     fs::path absoluteSites, absoluteDestination;
     const Result paths = ResolveBackupPaths(sitesDir, destination,
-                                            absoluteSites, absoluteDestination);
+                                            absoluteSites, absoluteDestination,setup);
     if (!paths.ok())
       return paths;
 
@@ -1165,6 +1197,13 @@ Result ValidateBackupDestination(const fs::path &sitesDir,
   } catch (const std::exception &error) {
     return Failure(E_FAIL, Widen(error.what()));
   }
+}
+
+Result ValidateBackupDestination(const fs::path &sitesDir,const fs::path &destination) {
+  return ValidateExportDestination(sitesDir,destination,false);
+}
+Result ValidateSetupDestination(const fs::path &sitesDir,const fs::path &destination) {
+  return ValidateExportDestination(sitesDir,destination,true);
 }
 
 Result CreateValidated7zBackup(const fs::path &sitesDir,
@@ -1239,7 +1278,7 @@ Result CreateValidated7zBackup(const fs::path &sitesDir,
       if (!manifestResult.ok())
         return finish(manifestResult);
       manifestResult = WriteManifest(manifestCleanup.path, appVersion,
-                                     profileCount, manifestCleanup.enabled,manifestCleanup.identity,expectedManifest);
+                                     profileCount, manifestCleanup.enabled,manifestCleanup.identity,expectedManifest,options.sharedLinks);
       if (manifestResult.ok() || manifestCleanup.enabled ||
           (manifestResult.code != HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) &&
            manifestResult.code != HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)))
@@ -1650,5 +1689,7 @@ Result CommitStagedRestore(const StagedRestore &stagedRestore,
     return rejectWithRollback(Failure(E_FAIL, Widen(error.what())));
   }
 }
+
+#include "BackupMerge.inl"
 
 } // namespace CtBackup

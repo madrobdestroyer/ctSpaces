@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Applies to ctSpaces 6.0.
+Applies to ctSpaces 6.4.0.0.
 
 ## A Client Name Is Rejected
 
@@ -82,6 +82,16 @@ Select Settings, `Themes`, choose the theme, and select `Apply`. `Cancel` intent
 
 If the file cannot be written, check folder permissions and security-software activity. Do not delete `Sites` to repair a theme setting.
 
+## A saved link is missing or opens in the wrong account
+
+Complete the client selection first. Choose **Configure links** and check
+the label, URL, scope and work browser. **Test link** uses the same regular
+browser as Notes. Check the work account there. **Open copied link** uses
+the client profile and serves a different purpose.
+
+If someone changed the list while you edited it, reopen the editor to
+review the latest values. See [links and transfers](CLIENT_LINKS_AND_TRANSFERS.md).
+
 ## Open Copied Link Is Unavailable
 
 Copy one complete address beginning with `http://` or `https://`, then right-click a visible pinned client. Plain search text, file paths, browser-internal addresses, and copied text containing extra lines are deliberately rejected.
@@ -128,7 +138,7 @@ If Delete reports a partial or failed removal, do not assume the client is gone.
 
 ## Export Or Restore Is Blocked
 
-Close every supported browser process using a profile below the ctSpaces `Sites` folder, including a browser started manually with a ctSpaces profile path. Export and restore fail closed when a relevant process is active or cannot be inspected reliably; they do not rely only on tabs tracked by the current launcher.
+Close browsers using the selected clients for backup and every client for restore. This includes browsers started manually with those profile paths. If ctSpaces cannot verify that the relevant profiles are free, it stops the operation.
 
 If the browser looks closed, wait briefly for its background process to exit. Avoid ending unrelated browser sessions in Task Manager.
 

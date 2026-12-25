@@ -179,6 +179,12 @@
     <ClInclude Include="ClientPreferenceEncoding.h" />
     <ClInclude Include="ClientActivity.h" />
     <ClInclude Include="ClientTabLayout.h" />
+    <ClInclude Include="ClientLinks.h" />
+    <ClInclude Include="ClientManagerUi.inl" />
+    <ClInclude Include="ClientTransferUi.inl" />
+    <ClInclude Include="ClientSetup.h" />
+    <ClInclude Include="BackupMerge.inl" />
+    <ClInclude Include="ClientLinksUi.inl" />
     <ClInclude Include="ClientNotes.h" />
     <ClInclude Include="ConfigPersistence.h" />
     <ClInclude Include="GuidedWalkthrough.h" />

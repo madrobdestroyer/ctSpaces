@@ -2,6 +2,12 @@
 
 The first section records recently completed work. The remaining items are proposed improvements ordered to improve reliability first and keep the main launcher compact.
 
+## Shipped in 6.4.0.0
+
+[Client links and transfers](CLIENT_LINKS_AND_TRANSFERS.md) covers the
+single launcher link menu, Manage clients, selective backup and restore,
+conflict choices and optional links in teammate setups.
+
 ## Current Planning Priorities
 
 Recorded October 6, 2026. Filtering, Client Notes, and Close All Clients were
@@ -119,7 +125,6 @@ The main launcher remains unchanged. The manager becomes the place for infrequen
 | P0 | Broader integration-test matrix | Prevents Edge/Chrome/Brave/Firefox and DPI regressions | High | Use only GUID-named disposable profiles |
 | P0 | Code signing and published checksums | Clearer trust and fewer security prompts | Medium | Requires a release-signing process |
 | P1 | Separate Profile Manager | Search and organization without launcher clutter | Medium | Best home for future profile tools |
-| P1 | Selective export and restore | Move or recover one client without replacing all clients | High | Add backup manifest and collision choices |
 | P1 | Clone profile | Faster setup from a similar existing client | High | Must remove account/session state unless explicitly retained |
 | P1 | Recoverable delete/reset quarantine | Easier undo after destructive actions | Medium | Add retention limits to avoid silent disk growth |
 | P1 | Disk usage and Vacuum preview | Shows what will be removed and space recovered | Medium | Keep logins/history clearly marked as preserved |

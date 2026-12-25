@@ -1,7 +1,7 @@
 # Notes productivity guide
 
-Applies to ctSpaces 6.3.6.0. The [User Guide](USER_GUIDE.md) describes the complete
-Notes workspace. The [release validation](RELEASE_VALIDATION_6.3.6.0.md) records test scope.
+Applies to ctSpaces 6.4.0.0. The [User Guide](USER_GUIDE.md) describes the complete
+Notes workspace. The [release validation](RELEASE_VALIDATION_6.4.0.0.md) records test scope.
 
 In 6.3.6.0, two adjacent link captions stay separate even if their addresses
 match. You can format part of a caption and use Undo without breaking the
@@ -38,6 +38,8 @@ Ctrl+S saves the template while editing its content. Ctrl+V and Shift+Insert
 paste plain text, matching client notes.
 Status describes your local work on the note or ticket; it does not synchronize
 with the ticketing system.
+
+The work browser you select in Notes also opens [saved client links](CLIENT_LINKS_AND_TRANSFERS.md#save-a-client-link). Changing it in **Configure links** updates the same preference.
 
 ## Links in Notes
 

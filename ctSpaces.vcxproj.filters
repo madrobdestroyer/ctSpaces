@@ -15,6 +15,12 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="ClientLinks.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="ClientManagerUi.inl"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="ClientTransferUi.inl"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="ClientSetup.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="BackupMerge.inl"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="ClientLinksUi.inl"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="BackupEngine.h">
       <Filter>Header Files</Filter>
     </ClInclude>

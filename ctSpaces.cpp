@@ -21,6 +21,8 @@
 #include "BrowserPreferencesJson.h"
 #include "FirefoxPreferences.h"
 #include "ClientTabLayout.h"
+#include "ClientLinks.h"
+#include "ClientSetup.h"
 #include "BrowserProcessExit.h"
 #include "ClientShortcutName.h"
 #include "ClientNameComparison.h"
@@ -345,6 +347,23 @@ HWND g_hBtnPin = NULL;
 HWND g_hBtnRestoreTabs = NULL;
 HWND g_hBtnCloseAll = NULL;
 HWND g_hBtnNotes = NULL;
+static HWND g_hLinkMain = nullptr, g_hLinkTip = nullptr;
+static std::wstring g_linkTip;
+static void RefreshClientLinks();
+static void HandleClientLinkCommand();
+static void DrawClientLinkButton(HDC dc, RECT rect, HWND window, COLORREF color);
+static void ManageClients();
+static void ImportSetup();
+struct RestoreReview {
+  bool replaceAll=false,updateShared=false;
+  std::vector<CtBackup::RestoreChoice> actions;
+  client_links::Snapshot before;
+  client_links::Book after;
+};
+static bool ReviewBackup(const CtBackup::StagedRestore &stage,RestoreReview &review);
+static void ShareSetup(const std::vector<std::wstring> &selected);
+
+
 HWND g_hBtnNotesTip = NULL;
 HWND g_hBtnTmpProf = NULL;
 HWND g_hBtnConfig = NULL;
@@ -565,6 +584,9 @@ IShellLink *shellLink = NULL;
 #define IDC_BTN_RESTORE_TABS 207
 #define IDC_BTN_CLOSE_ALL 209
 #define IDC_BTN_NOTES 210
+#define IDC_LINK_MAIN 211
+#define IDM_MANAGE_CLIENTS 41400
+#define IDM_IMPORT_SETUP 41401
 constexpr UINT_PTR kCloseAllCheckTimer = 209;
 static bool RequestSessionCloseNormally(DWORD pid);
 
@@ -669,6 +691,7 @@ static void SetClientInputText(const std::wstring &text);
 static bool SyncClientInputFromComboSelection(bool selectAll);
 static bool HandleClientSelectorKey(UINT message, WPARAM key, LPARAM flags);
 static void FilterClientList(const std::wstring &query, bool showResults);
+static void CloseClientList();
 static void UpdateCloseAllButtonState();
 static void RequestCloseAllClientsNormally();
 static bool IsStandardClientSession(const Session &session);
@@ -800,7 +823,11 @@ struct MenuItemData {
   bool isSubmenu = false;
   bool broomGlyph = false;
   bool newDot = false;
+  wchar_t symbol = 0;
+  COLORREF symbolColor=CLR_INVALID;
+  std::wstring detail;
 };
+namespace client_links_ui { static void Glyph(HDC,RECT,wchar_t,COLORREF,int); }
 
 static std::vector<std::unique_ptr<MenuItemData>> g_aMenuItemData;
 static int g_iMenuIconPx = 0;
@@ -1928,6 +1955,12 @@ static void DrawRoundedRect(HDC hdc, const RECT &rc, COLORREF crFill,
 }
 
 static const wchar_t *GetSelectedBrowserDisplayName() {
+  switch(g_selectedBrowser) {
+    case BrowserKind::Edge:return L"Edge";
+    case BrowserKind::Chrome:return L"Chrome";
+    case BrowserKind::Brave:return L"Brave";
+    case BrowserKind::Firefox:return L"Firefox";
+  }
   return GetBrowserDisplayName(g_selectedBrowser);
 }
 
@@ -2747,6 +2780,14 @@ static LRESULT CALLBACK ButtonHotSubclassProc(HWND hWnd, UINT msg,
                                               WPARAM wParam, LPARAM lParam,
                                               UINT_PTR uIdSubclass,
                                               DWORD_PTR /*dwRefData*/) {
+  // Close the native client popup before BUTTON takes capture. Otherwise a
+  // capture change can synchronously accept an unselected combo row and
+  // invalidate the typed client before BN_CLICKED arrives.
+  if(hWnd==g_hLinkMain && (msg==WM_LBUTTONDOWN || msg==BM_CLICK || msg==WM_SETFOCUS) &&
+      g_hComboClient && SendMessageW(g_hComboClient,CB_GETDROPPEDSTATE,0,0)) {
+    g_bClientListNavigated=false;
+    CloseClientList();
+  }
   switch (msg) {
   case WM_NCDESTROY:
     if (g_hHotButton == hWnd)
@@ -2836,7 +2877,10 @@ static void DrawThemedMenuItem(const DRAWITEMSTRUCT &ds,
   rcIcon.top += ((ds.rcItem.bottom - ds.rcItem.top) - iIconPx) / 2;
   rcIcon.bottom = rcIcon.top + iIconPx;
 
-  if (vData->broomGlyph) {
+  if (vData->symbol) {
+    client_links_ui::Glyph(ds.hDC,rcIcon,vData->symbol,
+        bSelected?g_themeColors.crMenuSelText:(vData->symbolColor==CLR_INVALID?g_themeColors.crMenuText:vData->symbolColor),MulDiv(17,dpi,96));
+  } else if (vData->broomGlyph) {
     // A vector broom uses the current menu text color, not the dark raster
     // shared by the old light/dark resource IDs. Also adapts on selection.
     const COLORREF color = bSelected ? g_themeColors.crMenuSelText
@@ -2919,8 +2963,18 @@ static void DrawThemedMenuItem(const DRAWITEMSTRUCT &ds,
       (HFONT)SelectObject(ds.hDC, GetOwnerDrawFont(fontAndDpiSource));
   SetBkMode(ds.hDC, TRANSPARENT);
   SetTextColor(ds.hDC, crText);
+  if(!vData->detail.empty()) {
+    RECT detail=rcText;
+    SetTextColor(ds.hDC,bSelected?crText:BlendColor(crText,g_themeColors.crMenu,25));
+    DrawTextW(ds.hDC,vData->detail.c_str(),-1,&detail,DT_CALCRECT|DT_SINGLELINE|DT_NOPREFIX);
+    detail.left=rcText.right-(detail.right-detail.left);detail.right=rcText.right;
+    detail.bottom=rcText.bottom;
+    DrawTextW(ds.hDC,vData->detail.c_str(),-1,&detail,DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
+    rcText.right=detail.left-iPad;
+    SetTextColor(ds.hDC,crText);
+  }
   DrawTextW(ds.hDC, vData->text.c_str(), -1, &rcText,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | (vData->symbol?DT_NOPREFIX|DT_END_ELLIPSIS:0));
 
   SelectObject(ds.hDC, hOldFont);
 }
@@ -2944,9 +2998,10 @@ static void MeasureThemedMenuItem(MEASUREITEMSTRUCT &ms,
   }
 
   const auto metrics = owner_draw_ui::MeasureMenuItem(
-      vData->text, GetOwnerDrawFont(fontAndDpiSource), dpi, iIconPx,
-      g_iMenuMinWidth);
-  ms.itemHeight = metrics.height;
+      vData->detail.empty()?vData->text:vData->text+L"        "+vData->detail,
+      GetOwnerDrawFont(fontAndDpiSource), dpi, iIconPx,
+      vData->symbol?MulDiv(216,dpi,96):g_iMenuMinWidth);
+  ms.itemHeight = vData->symbol ? (std::max)(static_cast<UINT>(MulDiv(29,dpi,96)),static_cast<UINT>(metrics.height)) : metrics.height;
   ms.itemWidth = metrics.width;
 }
 
@@ -3256,7 +3311,9 @@ static void DrawThemedButtonCore(HDC hdc, const RECT &rc, int iId,
   const LRESULT defaultId = hWndItem ? SendMessageW(GetParent(hWndItem), DM_GETDEFID, 0, 0) : 0;
   const bool bDefault = (itemState & ODS_DEFAULT) != 0 ||
       (HIWORD(defaultId) == DC_HASDEFID && LOWORD(defaultId) == iId);
-  const bool bPrimary = bDefault || iId == IDOK;
+  const bool bPrimary = bDefault || iId == IDOK || iId == IDC_LINK_MAIN ||
+      (iId>=IDC_MGR_TAB_ALL && iId<=IDC_MGR_TAB_ARCHIVE && hWndItem &&
+       GetPropW(hWndItem,L"ctSpaces.active-filter"));
   const bool bUtility = iId == IDC_BTN_TEMP || iId == IDC_BTN_CONFIG ||
                         iId == IDC_BTN_PIN;
 
@@ -3318,7 +3375,9 @@ static void DrawThemedButtonCore(HDC hdc, const RECT &rc, int iId,
   HFONT hButtonFont = GetOwnerDrawFont(hWndItem, bPrimary);
   HFONT hOldFont = (HFONT)SelectObject(
       hdc, hButtonFont);
-  if (iId == IDC_BTN_PIN) {
+  if (iId == IDC_LINK_MAIN) {
+    DrawClientLinkButton(hdc,rc,hWndItem,crText);
+  } else if (iId == IDC_BTN_PIN) {
     const std::wstring clientName = GetSelectedClientNameSanitized(false);
     const bool isPinned = IsClientPinned(clientName);
     DrawPushpinGlyph(hdc, rc,
@@ -5451,6 +5510,17 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow) {
         (LPWSTR)L"Reopen this client's tabs next time. Sign-ins and profile "
                  L"data stay saved when this is off.");
   }
+  const auto linkButton = [hInstance](int id, const wchar_t *label) {
+    HWND window=CreateWindowW(L"BUTTON",label,WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,
+        0,0,1,1,g_hGui,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),hInstance,nullptr);
+    if(window) {
+      SendMessageW(window,WM_SETFONT,reinterpret_cast<WPARAM>(g_hFont),TRUE);
+      SetWindowSubclass(window,ButtonHotSubclassProc,1,0);
+    }
+    return window;
+  };
+  g_hLinkMain=linkButton(IDC_LINK_MAIN,L"Add link");
+  if(g_hLinkMain)g_hLinkTip=CreateToolTip(g_hLinkMain,g_hGui,const_cast<LPWSTR>(L"Client links"));
   g_hBtnNotes = CreateWindowW(L"BUTTON", L"Notes",
       WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
       0, 0, ScaleByDpi(68, dpi), ScaleByDpi(26, dpi), g_hGui,
@@ -5486,13 +5556,15 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow) {
   if (!hPrompt || !g_hValidationTooltip || !g_hComboClient ||
       !g_hClientEditSurface || !g_hClientEdit || !g_hBtnClientIcon ||
       !g_hBtnClientDrop || !g_hBtnGo || !g_hBtnPin ||
-      !g_hBtnRestoreTabs || !g_hBtnNotes || !g_hBtnCloseAll || !g_hBtnConfig || !g_hBtnTmpProf) {
+      !g_hBtnRestoreTabs || !g_hBtnNotes || !g_hBtnCloseAll || !g_hBtnConfig || !g_hBtnTmpProf ||
+      !g_hLinkMain) {
     std::vector<std::wstring> missingControls;
     const auto recordMissing = [&missingControls](HWND control,
                                                    const wchar_t *name) {
       if (!control)
         missingControls.emplace_back(name);
     };
+    recordMissing(g_hLinkMain,L"client links");
     recordMissing(hPrompt, L"client label");
     recordMissing(g_hValidationTooltip, L"validation tooltip");
     recordMissing(g_hComboClient, L"client list");
@@ -5687,6 +5759,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam,
     ProcessClientLaunchRequest(*arguments, true);
     return 0;
   }
+  case WM_CONTEXTMENU:
+    if (reinterpret_cast<HWND>(wParam)==g_hLinkMain) {
+      HandleClientLinkCommand();
+      return 0;
+    }
+    return DefWindowProcW(hWnd,message,wParam,lParam);
   case WM_COMMAND: {
     if (g_bCleanupBusy.load() || g_bClientNotesBusy.load() ||
         g_bCloseAllClientsPending) {
@@ -5695,6 +5773,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam,
     }
     int wmId = LOWORD(wParam);
     int wmEvent = HIWORD(wParam);
+    if (wmId==IDC_LINK_MAIN && wmEvent==BN_CLICKED) {
+      HandleClientLinkCommand();
+      return 0;
+    }
     if (wmId == IDC_CLIENT_EDIT) {
       if (wmEvent == EN_CHANGE) {
         HandleClientInputChanged();
@@ -5869,6 +5951,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam,
         EnsureWatcherIsRunning();
       }
       UpdateConfigMenuEnabledState();
+    } else if (wmId == IDM_MANAGE_CLIENTS) {
+      ManageClients();
+    } else if (wmId == IDM_IMPORT_SETUP) {
+      ImportSetup();
     } else if (wmId == IDM_CTX_EXPORT_ALL) {
       GuiProfExportAll();
     } else if (wmId == IDM_CTX_RESTORE_ALL) {
@@ -6504,6 +6590,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam,
       g_hBtnRestoreTabsTip = nullptr;
     }
     if (g_hBtnNotesTip) { DestroyWindow(g_hBtnNotesTip); g_hBtnNotesTip = nullptr; }
+    if(g_hLinkTip)DestroyWindow(g_hLinkTip);
+    g_hLinkTip=g_hLinkMain=nullptr;
     g_hBtnNotes = nullptr;
     if (g_hBtnCloseAllTip) {
       DestroyWindow(g_hBtnCloseAllTip);
@@ -8062,7 +8150,10 @@ static std::wstring ArchiveFailureMessage(const wchar_t *heading,
   return message;
 }
 
-void GuiProfExportAll() {
+static void ExportChosenClients(const std::vector<std::wstring> *preset);
+void GuiProfExportAll() { ExportChosenClients(nullptr); }
+
+static void ExportChosenClients(const std::vector<std::wstring> *preset) {
   // A popup or queued command can outlive the enabled state that opened it.
   // Do not admit an archive task while a launch or other client task owns it.
   if (!g_bUiEnabled || g_isLaunchInFlight.load() || g_bDefaultProfileUiBusy ||
@@ -8133,7 +8224,8 @@ void GuiProfExportAll() {
     return;
   }
 
-  const auto selectedClients = ChooseBackupClients(sourceDir);
+  const auto selectedClients = preset ? std::optional<std::vector<std::wstring>>(*preset)
+                                      : ChooseBackupClients(sourceDir);
   if (!selectedClients || selectedClients->empty()) return;
   const auto flushNotes = [&]() {
     std::wstring saveError;
@@ -8147,6 +8239,16 @@ void GuiProfExportAll() {
   };
   CtBackup::BackupOptions backupOptions;
   backupOptions.selectedClientNames = *selectedClients;
+  {
+    client_links::Snapshot shared;
+    std::wstring why;
+    if(!client_links::Load(g_sDataDir,shared,why,true)) {
+      MessageBoxW(g_hGui,(L"The all-client links could not be backed up.\n\n"+why).c_str(),
+                  L"Back Up Data",MB_OK|MB_ICONWARNING);
+      return;
+    }
+    backupOptions.sharedLinks=std::move(shared.bytes);
+  }
   const auto profileCount = selectedClients->size();
   std::wstring profileUseError;
   if (!ProbeBackupSelectionClosed(*selectedClients,profileUseError)) {
@@ -8400,6 +8502,7 @@ void GuiProfRestoreAll() {
     return;
   }
 
+#ifdef CTSPACES_RESTORE_GUI_TEST_HOOKS
   const wchar_t *confirmation = legacyZip
       ? L"Restore this older ZIP backup?\n\nZIP restore is retained for "
         L"backward compatibility. Your current client list will be replaced "
@@ -8416,6 +8519,7 @@ void GuiProfRestoreAll() {
     return;
   }
 
+#endif
   profileUseError.clear();
   if (ProbeAnySitesProfileInUse(profileUseError) !=
       ProfileUseState::NotInUse) {
@@ -8500,6 +8604,30 @@ void GuiProfRestoreAll() {
     return;
   }
 
+  RestoreReview review;
+#ifdef CTSPACES_RESTORE_GUI_TEST_HOOKS
+  // Older injected lifecycle fixtures simulate the already-confirmed
+  // collection replacement. The real preview is exercised separately.
+  review.replaceAll=true;
+#else
+  if(!ReviewBackup(stagedRestore,review)) {
+    const auto discard=RunArchiveTaskWithProgress(L"Closing backup preview...",[&](auto &) {
+      return CtBackup::DiscardStagedRestore(stagedRestore);
+    });
+    if(!discard.ok())MessageBoxW(g_hGui,(discard.details+L"\n\nRetained staging folder\n"+tempDir.wstring()).c_str(),
+                                L"Restore cancelled",MB_OK|MB_ICONWARNING);
+    return;
+  }
+#endif
+  // A skipped client may be the only one over budget. Keep both may also
+  // lengthen a valid path. Check the actual choices before saving Notes.
+  if (!review.replaceAll &&
+      (!incomingPaths.ok() || std::any_of(review.actions.begin(), review.actions.end(),
+          [](const auto &row) { return row.source != row.target; }))) {
+    incomingPaths = RunArchiveTaskWithProgress(L"Checking selected restore paths...", [&](auto &) {
+      return CtBackup::ValidateMergeDestinations(stagedRestore, sitesDir, review.actions);
+    });
+  }
   if (!incomingPaths.ok()) {
     auto message = ArchiveFailureMessage(L"The restored data could not be installed.", incomingPaths);
     message += L"\n\nThe verified staging data was retained here:\n" + tempDir.wstring();
@@ -8520,10 +8648,21 @@ void GuiProfRestoreAll() {
   }
 
   const auto finalRestoreCommitGuard =
-      [](void *, std::wstring &failureDetails) -> bool {
+      [](void *context, std::wstring &failureDetails) -> bool {
 #ifdef CTSPACES_RESTORE_GUI_TEST_HOOKS
     CtSpacesRestoreGuiTestBeforeCommitGuard();
 #endif
+    const auto &choice=*static_cast<const RestoreReview*>(context);
+    if(choice.updateShared) {
+      client_links::Snapshot current;
+      std::wstring why;
+      if(!client_links::Load(choice.before.path.parent_path(),current,why,true) ||
+         !client_links::Same(choice.before.parent,current.parent) || current.bytes!=choice.before.bytes) {
+        failureDetails=L"The all-client links changed or became unavailable during review. "
+                       L"No clients were replaced. Review the backup again.";
+        return false;
+      }
+    }
     std::wstring finalProfileUseError;
     if (ProbeAnySitesProfileInUse(finalProfileUseError) ==
         ProfileUseState::NotInUse) {
@@ -8542,8 +8681,11 @@ void GuiProfRestoreAll() {
   // promotes its bound objects. UI refreshes remain below, after worker join.
   bool previousCollectionInRecovery = false;
   const auto commitOperation = [&](auto &) {
+    if(!review.replaceAll)return CtBackup::MergeStagedRestore(
+        stagedRestore, sitesDir, backupDir,review.actions,finalRestoreCommitGuard,&review,
+        &previousCollectionInRecovery);
     return CtBackup::CommitStagedRestore(
-        stagedRestore, sitesDir, backupDir, finalRestoreCommitGuard, nullptr,
+        stagedRestore, sitesDir, backupDir, finalRestoreCommitGuard, &review,
         &previousCollectionInRecovery);
   };
 #ifdef CTSPACES_RESTORE_GUI_TEST_HOOKS
@@ -8566,6 +8708,14 @@ void GuiProfRestoreAll() {
     return;
   }
 
+  std::wstring sharedFailure;
+  if(review.updateShared) {
+    try {
+      if(!client_links::Save(review.before,review.after,sharedFailure) && sharedFailure.empty())
+        sharedFailure=L"An update could not be saved safely.";
+    } catch(...) {sharedFailure=L"Please check your all-client links.";}
+  }
+  const auto installed=review.replaceAll?stagedRestore.profileCount:review.actions.size();
   // Restored icons can have new contents with the same size and write time.
   // RefreshIconCacheSource will retire the old handles when each cache is used.
   {
@@ -8581,15 +8731,16 @@ void GuiProfRestoreAll() {
 
   std::wstring msg = std::format(
       L"Restore complete.\n\n{} client profile{} restored{}.",
-      stagedRestore.profileCount,
-      stagedRestore.profileCount == 1 ? L" was" : L"s were",
+      installed,
+      installed == 1 ? L" was" : L"s were",
       legacyZip ? L" from a legacy ZIP backup" : L" from a verified backup");
   if (!commitResult.details.empty())
     msg += L"\n\n" + commitResult.details;
   if (previousCollectionInRecovery)
     msg += L"\n\nYour previous profile data was kept here:\n" +
            backupDir.wstring();
-  MessageBox(g_hGui, msg.c_str(), L"Restore Data", MB_OK | MB_ICONINFORMATION);
+  if(!sharedFailure.empty())msg+=L"\n\nClients were restored, but the all-client links could not be saved. "+sharedFailure;
+  MessageBox(g_hGui, msg.c_str(), L"Restore Data", MB_OK | (sharedFailure.empty()?MB_ICONINFORMATION:MB_ICONWARNING));
   SetUiState(true);
 }
 
@@ -11031,6 +11182,7 @@ static void ToggleRestoreTabsForSelectedClient() {
 }
 
 static void UpdatePinButtonState() {
+  if(g_hLinkMain)RefreshClientLinks();
   if (!g_hBtnPin)
     return;
 
@@ -11139,13 +11291,13 @@ static bool IsClientActive(const std::wstring &clientName) {
   return IsClientActiveAnyBrowser(clientName);
 }
 
-static std::optional<std::wstring> GetClipboardWebUrl() {
+static std::optional<std::wstring> ReadClipboardAddressText() {
   if (!IsClipboardFormatAvailable(CF_UNICODETEXT) ||
       !OpenClipboard(g_hGui)) {
     return std::nullopt;
   }
 
-  std::optional<std::wstring> result;
+  struct ClipboardGuard { ~ClipboardGuard(){CloseClipboard();} } close;
   HANDLE clipboardData = GetClipboardData(CF_UNICODETEXT);
   if (clipboardData) {
     const SIZE_T bytes = GlobalSize(clipboardData);
@@ -11155,21 +11307,24 @@ static std::optional<std::wstring> GetClipboardWebUrl() {
                               ? static_cast<const wchar_t *>(GlobalLock(clipboardData))
                               : nullptr;
     if (text) {
+      struct Unlock { HANDLE data; ~Unlock(){GlobalUnlock(data);} } unlock{clipboardData};
       const size_t length = wcsnlen_s(text, scanLimit);
-      if (length > 0 && length < scanLimit && length <= 8192) {
-        std::wstring url(text, length);
-        while (!url.empty() && std::iswspace(url.front()))
-          url.erase(url.begin());
-        while (!url.empty() && std::iswspace(url.back()))
-          url.pop_back();
-        if (IsValidWebUrl(url))
-          result = std::move(url);
-      }
-      GlobalUnlock(clipboardData);
+      if (length > 0 && length < scanLimit && length <= 8192)
+        return std::wstring(text, length);
     }
   }
-  CloseClipboard();
-  return result;
+  return std::nullopt;
+}
+
+static std::optional<std::wstring> GetClipboardWebUrl() {
+  auto url = ReadClipboardAddressText();
+  if (!url) return std::nullopt;
+  while (!url->empty() && std::iswspace(url->front()))
+    url->erase(url->begin());
+  while (!url->empty() && std::iswspace(url->back()))
+    url->pop_back();
+  if (!IsValidWebUrl(*url)) return std::nullopt;
+  return url;
 }
 
 static bool OpenWebUrlForClient(const std::wstring &clientName,
@@ -18007,6 +18162,7 @@ static constexpr int kCleanupThemedControlIds[] = {
     IDC_NOTES_QUICK_TEXT, IDC_NOTES_QUICK_TITLE, IDC_NOTES_CODE_SOURCE,
     IDC_NOTES_TEMPLATE_NAME, IDC_NOTES_TEMPLATE_HINT, IDC_NOTES_CLIENT_SEARCH,
     IDC_NOTES_CLIENT_MATCHES, IDC_BACKUP_QUERY, IDC_BACKUP_CLIENTS,
+    IDC_LINK_NAME, IDC_LINK_URL, IDC_LINK_LIST, IDC_MOVE_LIST, IDC_MOVE_URLS, IDC_MGR_LINKS,
     IDC_NOTES_FIND, IDC_NOTES_REPLACE_TEXT, IDC_NOTES_SPELL_WORD};
 
 static void ApplyCleanupDialogTheme(HWND dialog) {
@@ -18150,7 +18306,10 @@ static std::optional<INT_PTR> HandleCleanupDialogTheme(
   }
   case WM_NOTIFY: {
     auto *draw = reinterpret_cast<NMCUSTOMDRAW *>(lParam);
-    if (!draw || draw->hdr.idFrom != IDC_INACTIVE_ACK ||
+    if (!draw || (draw->hdr.idFrom != IDC_INACTIVE_ACK && draw->hdr.idFrom != IDC_LINK_LOCAL &&
+         draw->hdr.idFrom != IDC_LINK_GLOBAL && draw->hdr.idFrom != IDC_LINK_PRIMARY &&
+         draw->hdr.idFrom != IDC_MOVE_SCOPE && draw->hdr.idFrom != IDC_MOVE_MODE_MERGE &&
+         draw->hdr.idFrom != IDC_MOVE_MODE_REPLACE) ||
         draw->hdr.code != NM_CUSTOMDRAW || draw->dwDrawStage != CDDS_PREPAINT)
       break;
     const UINT dpi = GetDpiForWindow(dialog);
@@ -18159,11 +18318,18 @@ static std::optional<INT_PTR> HandleCleanupDialogTheme(
     RECT box{draw->rc.left, draw->rc.top +
              (draw->rc.bottom - draw->rc.top - size) / 2, draw->rc.left + size, 0};
     box.bottom = box.top + size;
-    const bool checked = IsDlgButtonChecked(dialog, IDC_INACTIVE_ACK) == BST_CHECKED;
+    const bool checked = IsDlgButtonChecked(dialog,static_cast<int>(draw->hdr.idFrom)) == BST_CHECKED;
+    const bool radio=draw->hdr.idFrom==IDC_LINK_LOCAL || draw->hdr.idFrom==IDC_LINK_GLOBAL ||
+                     draw->hdr.idFrom==IDC_MOVE_MODE_MERGE || draw->hdr.idFrom==IDC_MOVE_MODE_REPLACE;
     DrawRoundedRect(draw->hdc, box,
                     checked ? g_themeColors.crAccent : g_themeColors.crControl,
-                    g_themeColors.crControlBorder, ScaleByDpi(2, dpi));
-    if (checked) {
+                    radio?BlendColor(g_themeColors.crWindowText,g_themeColors.crWindow,38):g_themeColors.crControlBorder,
+                    radio?size/2:ScaleByDpi(2, dpi));
+    if (checked && radio) {
+      InflateRect(&box,-ScaleByDpi(4,dpi),-ScaleByDpi(4,dpi));
+      DrawRoundedRect(draw->hdc,box,g_themeColors.crAccentText,g_themeColors.crAccentText,ScaleByDpi(2,dpi));
+      InflateRect(&box,ScaleByDpi(4,dpi),ScaleByDpi(4,dpi));
+    } else if (checked) {
       HPEN pen = CreatePen(PS_SOLID, (std::max)(1, ScaleByDpi(2, dpi)),
                            g_themeColors.crAccentText);
       HGDIOBJ oldPen = SelectObject(draw->hdc, pen);
@@ -19024,7 +19190,7 @@ static void NotesFillLinkBrowser(HWND combo) {
     if (choice==selected) SendMessageW(combo,CB_SETCURSEL,row,0);
   }
 }
-static void NotesChooseLinkBrowser(HWND dialog) {
+static void NotesChooseLinkBrowser(HWND dialog,int anchorId=IDC_NOTES_MORE) {
   HMENU menu=CreatePopupMenu();if (!menu) return;
   const auto current=NotesLinkBrowser();
   AppendMenuW(menu,MF_STRING|(!current ? MF_CHECKED : 0),1,L"System default");
@@ -19035,11 +19201,29 @@ static void NotesChooseLinkBrowser(HWND dialog) {
     const bool available=IsExactBrowserExecutable(GetBrowserExecutable(browser),browser);
     AppendMenuW(menu,MF_STRING|(current==browser ? MF_CHECKED : 0)|(available ? 0 : MF_GRAYED),choice,label.c_str());
   }
-  RECT anchor{};GetWindowRect(GetDlgItem(dialog,IDC_NOTES_MORE),&anchor);
+  RECT anchor{};GetWindowRect(GetDlgItem(dialog,anchorId),&anchor);
   const UINT choice=TrackThemedNotesMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTALIGN,
       anchor.right,anchor.bottom,dialog);
   DestroyMenu(menu);
   NotesSaveLinkBrowser(choice);
+}
+
+// The work browser is separate from every customer profile, even when both
+// use the same executable. This dispatch receives one URL and no profile flags.
+static void DispatchExternalUrl(HWND dialog,const std::wstring &target,
+                                std::optional<BrowserKind> browser,const fs::path &executable) {
+  if(!ValidNotesUrl(target))return;
+  if(browser && !IsExactBrowserExecutable(executable,*browser)) {
+    MessageBoxW(dialog,L"Your work browser is unavailable. Choose an installed browser. The link was not opened.",
+                L"Open Link",MB_OK|MB_ICONWARNING);
+    return;
+  }
+  const std::wstring argument=QuoteCommandLineArgument(target);
+  const INT_PTR result=reinterpret_cast<INT_PTR>(browser ?
+      ShellExecuteW(dialog,L"open",executable.c_str(),argument.c_str(),nullptr,SW_SHOWNORMAL) :
+      ShellExecuteW(dialog,L"open",target.c_str(),nullptr,nullptr,SW_SHOWNORMAL));
+  if (result<=32)
+    MessageBoxW(dialog,L"Windows could not open the link. Check the work browser setting in Configure links or More > Link browser in Notes.",L"Open Link",MB_OK|MB_ICONWARNING);
 }
 
 static void OpenNotesUrl(HWND dialog, ClientNotesDialogState &state,
@@ -19062,14 +19246,7 @@ static void OpenNotesUrl(HWND dialog, ClientNotesDialogState &state,
     return;
   if (!SaveClientNotesDraft(dialog, state, true))
     return;
-  // A URL is the only argument: never reuse a client's profile directory,
-  // browser slot, SSO container, or launcher flags for a Notes link.
-  const std::wstring argument=QuoteCommandLineArgument(target);
-  const INT_PTR result=reinterpret_cast<INT_PTR>(browser ?
-      ShellExecuteW(dialog,L"open",executable.c_str(),argument.c_str(),nullptr,SW_SHOWNORMAL) :
-      ShellExecuteW(dialog,L"open",target.c_str(),nullptr,nullptr,SW_SHOWNORMAL));
-  if (result<=32)
-    MessageBoxW(dialog,L"Windows could not open the link. Check Details > Open links in or More > Link browser and try again.",L"Open Link",MB_OK|MB_ICONWARNING);
+  DispatchExternalUrl(dialog,target,browser,executable);
 }
 
 static bool IsNotesChecklist(std::wstring_view prefix) {
@@ -25128,8 +25305,10 @@ static void EnsureConfigMenu(HWND hWnd) {
                                L"Microsoft Edge",
                                L"Google Chrome",
                                L"Mozilla Firefox (New)",
-                               L"Back Up All Client Data",
-                               L"Restore Client Data",
+                               L"Manage clients...",
+                               L"Import setup...",
+                               L"Back up clients...",
+                               L"Restore backup...",
                                L"Quick tour (New)",
                                L"Guided walkthrough (New)",
                                L"What's new (New)"};
@@ -25256,8 +25435,10 @@ static void EnsureConfigMenu(HWND hWnd) {
   }
 
   MenuAddSep(g_hConfigMenu);
-  addItem(IDM_CTX_EXPORT_ALL, L"Back Up All Client Data", iIcoAbout);
-  addItem(IDM_CTX_RESTORE_ALL, L"Restore Client Data", iIcoRefresh);
+  addItem(IDM_MANAGE_CLIENTS, L"Manage clients...", iIcoAbout);
+  addItem(IDM_IMPORT_SETUP, L"Import setup...", iIcoRefresh);
+  addItem(IDM_CTX_EXPORT_ALL, L"Back up clients...", iIcoAbout);
+  addItem(IDM_CTX_RESTORE_ALL, L"Restore backup...", iIcoRefresh);
   MenuAddSep(g_hConfigMenu);
   const bool guideNew = guided_walkthrough::HasUnreadAnnouncement(g_guideState);
   addItem(IDM_QUICK_TOUR, L"Quick tour", iIcoAbout);
@@ -25824,9 +26005,11 @@ static void EnsureMenuTooltips(HWND hWnd) {
       L"Turn vertical tabs off for this client's browsers, overriding the global "
       L"setting. Applies on the next launch.";
   g_menuTipText[IDM_CTX_EXPORT_ALL] =
-      L"Create and verify a backup of every client profile.";
+      L"Back up selected clients, Notes, saved links and browser data.";
+  g_menuTipText[IDM_MANAGE_CLIENTS] = L"Browse clients, edit work links, back up data or share a setup.";
+  g_menuTipText[IDM_IMPORT_SETUP] = L"Review a setup file and add only new clients.";
   g_menuTipText[IDM_CTX_RESTORE_ALL] =
-      L"Restore a verified backup or an older backup ZIP.";
+      L"Review a backup, merge selected clients or replace the collection.";
   g_menuTipText[IDM_GUIDED_WALKTHROUGH] =
       L"Open the complete read-only guide (F1).";
   g_menuTipText[IDM_QUICK_TOUR] =
@@ -25926,6 +26109,8 @@ static void UpdateConfigMenuEnabledState() {
   en(IDM_CTX_CLIENT_TITLE_FIRST, true);
   en(IDM_CTX_MINIMIZE_TRAY,true);
   CheckMenuItem(g_hConfigMenu,IDM_CTX_MINIMIZE_TRAY,MF_BYCOMMAND|(g_minimizeToTray ? MF_CHECKED : MF_UNCHECKED));
+  en(IDM_MANAGE_CLIENTS, true);
+  en(IDM_IMPORT_SETUP, true);
   en(IDM_CTX_EXPORT_ALL, true);
   en(IDM_CTX_RESTORE_ALL, true);
   en(IDM_GUIDED_WALKTHROUGH, true);
@@ -26673,7 +26858,7 @@ static void LayoutMainGui(HWND hWnd) {
   g_rcUtilityBar = {0, max(tabH, H - footerH), W, H};
   g_rcBrowserSelector = {
       m, g_rcUtilityBar.top + MulDiv(5, dpi, 96),
-      m + MulDiv(154, dpi, 96),
+      m + MulDiv(122, dpi, 96),
       g_rcUtilityBar.bottom - MulDiv(5, dpi, 96)};
   BuildSessionTabRects(hWnd, nullptr);
 
@@ -26729,6 +26914,8 @@ static void LayoutMainGui(HWND hWnd) {
       ((g_rcUtilityBar.bottom - g_rcUtilityBar.top) - restoreToggleH) / 2;
   MoveWindow(g_hBtnRestoreTabs, restoreToggleX, restoreToggleY, restoreToggleW,
              restoreToggleH, TRUE);
+  const int linkX=g_rcBrowserSelector.right+gap;
+  if(g_hLinkMain) MoveWindow(g_hLinkMain,linkX,yBtn,(std::max)(1,restoreToggleX-gap-linkX),btnSmall,TRUE);
   MoveWindow(g_hBtnTmpProf, xTmp, yBtn, btnSmall, btnSmall, TRUE);
   MoveWindow(g_hBtnConfig, xCfg, yBtn, btnSmall, btnSmall, TRUE);
 
@@ -27489,3 +27676,6 @@ static void OnSessionEnded(DWORD pid) {
       DestroyWindow(g_hGui);
   }
 }
+#include "ClientLinksUi.inl"
+#include "ClientTransferUi.inl"
+#include "ClientManagerUi.inl"

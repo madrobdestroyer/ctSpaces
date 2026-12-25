@@ -1,6 +1,6 @@
 # Guided walkthrough and feature updates
 
-Applies to ctSpaces 6.1.0.0.
+Applies to ctSpaces 6.4.0.0.
 
 The built-in guide explains ctSpaces without performing any client operations.
 Reading a page does not create a client, launch a browser, change a profile,
@@ -68,7 +68,7 @@ launch. Background/minimized startup is also kept free of an automatic guide.
 - Renaming, archiving, and bringing archived clients back.
 - Cache clearing, three-calendar-month cleanup, and immediate multi-client
   deletion, including what is permanently removed and what is protected.
-- Backups, restore, retained recovery copies, and the privacy limits of backups.
+- [Client links, Manage clients and setup sharing](CLIENT_LINKS_AND_TRANSFERS.md), plus backups, merge choices, recovery folders and privacy.
 - Themes, keyboard navigation, and returning to Help.
 
 Each topic gives the relevant control/menu location and explains important

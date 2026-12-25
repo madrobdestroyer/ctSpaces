@@ -1,6 +1,6 @@
 # Installation And Updates
 
-Applies to ctSpaces 6.3.6.0.
+Applies to ctSpaces 6.4.0.0.
 
 ## Requirements
 
@@ -44,19 +44,18 @@ Client profiles are stored in the same Local AppData tree whether the executable
 
 1. Save your work and close the client browser windows.
 2. Exit ctSpaces, including the tray launcher if it is still running.
-3. Download [ctSpaces6.3.6.0.zip](https://github.com/madrobdestroyer/ctSpaces/releases/download/v6.3.6.0/ctSpaces6.3.6.0.zip)
+3. Download [ctSpaces6.4.0.0.zip](https://github.com/madrobdestroyer/ctSpaces/releases/download/v6.4.0.0/ctSpaces6.4.0.0.zip)
    and extract the ZIP.
 4. Run `ctSpaces.exe` and select **Yes** in the **Update ctSpaces** prompt.
 5. After the launcher restarts, check the file version in Windows if you need
-   to confirm the update. The short label remains **6.3**.
+   to confirm the update. The short label is **6.4**.
 
 The update process changes the executable and may update the shared new-client starter template. It does not replace existing `Sites\<ClientName>` containers or move legacy Chromium data into new browser slots.
 
-If you ran a preview of 6.3.6.0, compare the file with the
-[release checksums](../RELEASE_NOTES_6.3.6.0.md#sha-256). If the installed
-file differs, run the verified download and choose **Yes** in **Replace
-Installed Copy**. After the update, typing part of a client name and
-pressing **Down** should fill in the full name before you press **Enter**.
+If the installed version is unclear, compare its file hash with the
+[release checksums](../RELEASE_NOTES_6.4.0.0.md#sha-256). This release
+is unsigned. A saved link opens in the regular browser used by Notes.
+Choose an existing client to see the **Add link** button.
 
 ### Why Closing Matters
 

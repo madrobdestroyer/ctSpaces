@@ -2,28 +2,24 @@
 
 ## Current release
 
-Use [ctSpaces 6.3.6.0](https://github.com/madrobdestroyer/ctSpaces/releases/tag/v6.3.6.0).
-The Windows file version is **6.3.6.0** and the short display label is
-**6.3**. The Windows x64 application package contains a single
+[ctSpaces 6.4.0.0](https://github.com/madrobdestroyer/ctSpaces/releases/tag/v6.4.0.0)
+shows **6.4** on the launcher. The Windows x64 ZIP contains a single
 `ctSpaces.exe` with SHA-256
-`0C9F237BB45D8FC3A393C6BF2AFA1F11DF46145669117F95772207073A912CCC`.
+`B5C200557C7D6509F318022DE26A7BF6AFC31A3197E9782F5FD1886600CD6BFA`.
 
-- [Release notes](../RELEASE_NOTES_6.3.6.0.md) cover client selection,
-  profile startup, Notes links and backup recovery.
-- [Validation](RELEASE_VALIDATION_6.3.6.0.md) identifies the packaged file,
-  the tested conditions and the live environments that remain unverified.
-- [Developer guide](DEVELOPER_GUIDE.md) explains the directory checks and
-  the regression tests. Preserve the other client's data and recovery files
-  whenever a preference write fails.
-- [QA guide](../qa/README.md) explains how tests select the intended EXE.
-  Keep a matching EXE and PDB when testing a new build.
+- [Release notes](../RELEASE_NOTES_6.4.0.0.md) cover installation and the client manager.
+- [Links and transfers](CLIENT_LINKS_AND_TRANSFERS.md) explains link scope, backup contents, merge and setup files.
+- [Validation](RELEASE_VALIDATION_6.4.0.0.md) identifies the package and the coverage of each test build.
+- [Developer guide](DEVELOPER_GUIDE.md) and [QA guide](../qa/README.md) describe the implementation and regression tests.
 
-When changing the launcher, test a partial client name followed by Down and
-Enter. The edit must show the complete name before Enter, with exactly one
-request for the selected client. Escape restores the original search.
+Saved links always open in the work browser chosen in Notes. Keep shared
+URLs separate from per-client choices. Restore defaults to a merge. Use **Share → Full profile backup** for a local archive with browser data.
+Setup import adds missing names only. Keep the checks for long destination paths
+before the Notes editor closes and during commit.
 
-Use a fresh isolated workspace for background tests. A new release requires
-an explicit publication decision and a new check of the exact package.
+Use isolated data and shortcut directories for QA. Test partial search with
+Down, Enter and Escape, busy startup files, first link saves, link isolation,
+setup exclusions, merge choices and recovery after a failed move.
 
 ## Historical project record for 6.3.5.0
 

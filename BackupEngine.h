@@ -59,12 +59,14 @@ struct Result {
   [[nodiscard]] bool ok() const noexcept { return SUCCEEDED(code); }
 };
 
+inline constexpr size_t kMaxSharedLinksBytes = 7900;
 struct RestoreValidationSnapshot;
 struct StagedRestore {
   std::filesystem::path stagingRoot;
   std::filesystem::path payloadDir;
   unsigned long long profileCount = 0;
   std::shared_ptr<const RestoreValidationSnapshot> validation;
+  std::string sharedLinks;
 };
 
 // Seal the real staging roots and exact tree after successful archive/legacy
@@ -95,6 +97,9 @@ struct BackupOptions {
   std::optional<std::vector<std::wstring>> selectedClientNames;
   _7zDetailedProgressCb detailedProgress = nullptr;
   void *detailedProgressUser = nullptr;
+  // Optional versioned all-client bookmarks. Local bookmarks travel inside
+  // the selected clients as ordinary data. Old readers ignore this field.
+  std::string sharedLinks;
 };
 
 // Check the selected path, its parent folders, and existing archive sharing
@@ -102,6 +107,10 @@ struct BackupOptions {
 // Backup creation repeats these checks and keeps the folders bound for
 // staging and publication.
 [[nodiscard]] Result ValidateBackupDestination(
+    const std::filesystem::path &sitesDir,
+    const std::filesystem::path &destination);
+
+[[nodiscard]] Result ValidateSetupDestination(
     const std::filesystem::path &sitesDir,
     const std::filesystem::path &destination);
 
@@ -135,5 +144,29 @@ Result CommitStagedRestore(const StagedRestore &stagedRestore,
                            RestoreCommitGuard precommitGuard = nullptr,
                            void *precommitGuardUser = nullptr,
                            bool *previousCollectionInRecovery = nullptr);
+
+// A selective operation only moves these exact client directories. Omitting a
+// client leaves the live one alone. The only operation allowed to displace a
+// live directory is a same-name replacement bound to its previewed identity.
+struct RestoreChoice {
+  std::wstring source, target;
+  std::optional<BY_HANDLE_FILE_INFORMATION> replace;
+};
+Result StagedClientNames(const StagedRestore &stage, std::vector<std::wstring> &names);
+Result InspectRestoreTarget(const std::filesystem::path &live,std::wstring_view name,
+                            std::optional<BY_HANDLE_FILE_INFORMATION> &existing);
+// Check only the selected, possibly renamed incoming paths before closing
+// Notes. The merge independently rebuilds the same plan under its leases.
+[[nodiscard]] Result ValidateMergeDestinations(
+    const StagedRestore &stage, const std::filesystem::path &currentSitesDir,
+    const std::vector<RestoreChoice> &choices);
+Result MergeStagedRestore(const StagedRestore &stage,
+                          const std::filesystem::path &currentSitesDir,
+                          const std::filesystem::path &recoveryDir,
+                          const std::vector<RestoreChoice> &choices,
+                          RestoreCommitGuard guard=nullptr,void *user=nullptr,
+                          bool *previousClientsInRecovery=nullptr);
+// Cancel only a sealed, unchanged preview. Unexpected data is retained.
+Result DiscardStagedRestore(const StagedRestore &stage);
 
 } // namespace CtBackup

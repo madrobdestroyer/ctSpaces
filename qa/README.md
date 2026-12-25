@@ -1,5 +1,21 @@
 # Retained builds and QA baselines
 
+## Client links and transfers
+
+Exercise both Share formats. Switching to a full backup must keep the
+checked rows, include both link scopes and save a regular verified backup.
+Switching back must restore the previous optional-link setting.
+
+See [links and transfers](../docs/CLIENT_LINKS_AND_TRANSFERS.md) and the [6.4.0.0 test results](../docs/RELEASE_VALIDATION_6.4.0.0.md). Identify tested executables by SHA-256.
+
+- Build `tests/ClientLinksAndSetupTests.vcxproj` with `LinksFixtureRootHeader` pointing to a private header that defines `CTSPACES_LINKS_FIXTURE_PARENT` as an absolute wide string. Pass `--headless` and an unused direct child of that directory. Use short paths to preserve the application's path budget. The suite uses generated profiles and isolated output.
+- First-save regression coverage holds compatible writer handles on the client and parent. Confirm creation with an ordinary marker or browser directory, refusal with no safe child or a multiply linked marker, and refusal on a busy existing target. Recheck `StartupPreferencePublicationTests` and `ConfigPersistenceTests` for the original target-only contract.
+- Check launcher navigation, backup selection, Notes link handling, clipboard bounds, guided walkthrough state and restore lifecycle tests when changing these flows. Use simulated clipboard text and browser dispatch. Never feed real credentials or customer profiles into fixtures.
+- Check the chain, label and chevron all open one menu. Test empty, partial, archived and selected clients, multiple drafts, cancel, scope changes, stale writes, and exact encoded URLs. Check both themes.
+- On a clean collection, round-trip a selected backup and a teammate setup separately. Compare client and shared links, check that setup omits browser and Notes data, exercise add, skip, keep both, individual replacement and full replacement, and verify recovery after an interrupted move.
+
+- Check the exact Windows path limit and the longer numbered copy created by **Keep both**. An unsupported destination must be caught before saving Notes. Verify the commit refuses it independently.
+
 ## Selecting the test executable
 
 An explicit `-ExePath` takes priority. On an initialized server workspace,

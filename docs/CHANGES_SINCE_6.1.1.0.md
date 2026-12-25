@@ -1,6 +1,10 @@
 # What's changed since ctSpaces 6.1.1.0
 
-This guide covers updates from 6.1.1.0 through **6.3.6.0**.
+This guide covers updates from 6.1.1.0 through **6.4.0.0**.
+
+The [6.4.0.0 release](../RELEASE_NOTES_6.4.0.0.md) adds saved links in
+your regular work browser, a searchable client manager and an add-only
+setup file for teammates. See [links and transfers](CLIENT_LINKS_AND_TRANSFERS.md).
 
 The [6.3.6.0 release](../RELEASE_NOTES_6.3.6.0.md) fixes a problem that could
 keep one Edge, Chrome or Brave client from opening with Windows error 32.
@@ -73,9 +77,8 @@ change your Windows default. Right-click links to copy their full addresses.
   tabs; cookies, sign-ins and other profile data remain.
 - Exclude clients from an all-client backup using its searchable selection.
   Progress now explains scanning, compression, verification and final saving.
-- Restore validates the backup and keeps the old collection in a safety folder.
-  It **replaces**, rather than merges, the active collection, so clients left
-  out of a backup will be absent from that restored collection.
+- Restore starts with a merge. Keep existing clients, replace matches individually or keep both copies. Replacing the full collection requires confirmation. Replaced data stays in a recovery folder.
+
 - Reliability fixes strengthen client identity, rename/archive/delete, selected
   menu actions, Temp/Default cleanup, saving, link retention and window resizing.
 
@@ -87,6 +90,6 @@ format that 6.1.1.0 cannot read. Keep a backup before downgrading.
 
 Edge, Chrome, Brave and Firefox are supported application choices, not a promise
 that every browser/version/policy has been tested. See the
-[release validation](RELEASE_VALIDATION_6.3.6.0.md) for the tested conditions and
+[release validation](RELEASE_VALIDATION_6.4.0.0.md) for the tested conditions and
 limits, and the [user guide](USER_GUIDE.md) for instructions. Notes are local and
 unencrypted; ctSpaces is not a security sandbox or a cloud-sync service.

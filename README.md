@@ -2,19 +2,16 @@
 
 ctSpaces is a small Windows launcher for opening client-specific browser spaces. Each client can have an independent Microsoft Edge, Google Chrome, Brave, and Mozilla Firefox profile, so browser data stays separated both between clients and between browsers for the same client.
 
-**ctSpaces 6.3.6.0** fixes client selection and profile startup. Type part
-of a client name, press **Down** to fill in a match and press **Enter** to
-open that client. **Escape** restores your original search.
+**ctSpaces 6.4.0.0** adds client links, a searchable client manager and
+a restore preview. Select a client and choose **Add link** next to the browser
+selector. Your saved links open in the regular work browser shared with Notes.
+You can stay signed in to the client's account in its separate profile.
 
-The startup fix applies to Edge, Chrome and
-Brave. If one client failed with Windows error 32 while others opened, install
-the update and retry the same client. Leave its profile folder and preferences
-intact. See the [update instructions](RELEASE_NOTES_6.3.6.0.md) and
-[validation report](docs/RELEASE_VALIDATION_6.3.6.0.md).
+**Options → Manage clients** lets you check clients for a backup or share
+a setup with a teammate. Restoring a backup starts in merge mode and shows
+which clients will change. See the [guide to links and transfers](docs/CLIENT_LINKS_AND_TRANSFERS.md).
 
-This release also preserves adjacent links in Notes, checks pasted addresses,
-and improves backup and restore handling when a file is busy or a path is
-too long.
+The earlier fixes for **Down → Enter** and Windows error 32 are included.
 
 Everyday editing includes temporary Find/Replace rows with match options and counts, remembered word wrap, Go to line, document/selection statistics, on-demand Windows spelling review, printing/PDF, previewed Markdown interchange and simple editable tables. Global and per-client browser layout choices request vertical or horizontal tabs for new windows. Backups offer client exclusions and progress by stage. Search More for note tools. The [user guide](docs/USER_GUIDE.md) explains shortcuts and conversion limits.
 
@@ -28,9 +25,9 @@ The Restore-off launch starts a new session and does not reopen the old tabs;
 cookies, sign-ins and other profile data remain.
 
 See [what changed since 6.1.1.0](docs/CHANGES_SINCE_6.1.1.0.md),
-[release notes](RELEASE_NOTES_6.3.6.0.md),
+[release notes](RELEASE_NOTES_6.4.0.0.md),
 [guide help](docs/GUIDED_WALKTHROUGH.md), and the
-[current release validation](docs/RELEASE_VALIDATION_6.3.6.0.md). The
+[current release validation](docs/RELEASE_VALIDATION_6.4.0.0.md). The
 [6.0.0.0 release notes](RELEASE_NOTES_6.0.0.0.md) and
 [validation report](docs/RELEASE_VALIDATION_6.0.0.0.md) remain available as
 historical records.
@@ -46,8 +43,8 @@ original project.
 
 ## Download
 
-Download the application ZIP [`ctSpaces6.3.6.0.zip`](https://github.com/madrobdestroyer/ctSpaces/releases/download/v6.3.6.0/ctSpaces6.3.6.0.zip)
-from [ctSpaces 6.3.6.0 / tag v6.3.6.0](https://github.com/madrobdestroyer/ctSpaces/releases/tag/v6.3.6.0),
+Download the application ZIP [`ctSpaces6.4.0.0.zip`](https://github.com/madrobdestroyer/ctSpaces/releases/download/v6.4.0.0/ctSpaces6.4.0.0.zip)
+from [ctSpaces 6.4.0.0 / tag v6.4.0.0](https://github.com/madrobdestroyer/ctSpaces/releases/tag/v6.4.0.0),
 extract it to a folder, and run `ctSpaces.exe`. When upgrading, save your work,
 close the client windows, and exit the launcher first. Choose **Yes** in
 the **Update ctSpaces** prompt. The ZIP contains the application alone.
@@ -130,7 +127,7 @@ The `New` tab is the launcher view. Each open-session tab displays only the clie
 ## Documentation
 
 - [User Guide](docs/USER_GUIDE.md): everyday use and profile tools.
-- [Changes since 6.1.1.0](docs/CHANGES_SINCE_6.1.1.0.md) covers updates through 6.3.6.0.
+- [Changes since 6.1.1.0](docs/CHANGES_SINCE_6.1.1.0.md) covers updates through 6.4.0.0.
 - [Guided Walkthrough](docs/GUIDED_WALKTHROUGH.md): skippable onboarding, replay and new-feature guidance.
 - [Feature Reference](docs/FEATURE_REFERENCE.md): complete current behavior.
 - [Installation and Updates](docs/INSTALLATION_AND_UPDATES.md): setup, updating, and removal.
@@ -141,11 +138,25 @@ The `New` tab is the launcher view. Each open-session tab displays only the clie
 
 ## Backup And Restore
 
-Use `Back Up All Client Data` before large changes, before moving machines, or before testing a new build. Use `Restore Client Data` to bring profiles back from a validated ctSpaces `.7z` backup. Older `.zip` backups remain selectable for compatibility.
+Use **Back up clients** to save selected profiles, Notes and links in a
+verified `.7z` file. Close the selected clients' browser windows first.
+Backups can contain private browser data. Store them securely.
 
-Choose the clients to include in a backup; excluded clients are not changed and may stay open. Selected clients must be closed, including browsers started manually with a ctSpaces profile path. Restore requires every supported browser using a profile below `Sites` to be closed. An active match or uncertain relevant process inspection blocks the affected operation.
+**Restore backup** accepts current `.7z` and supported older `.zip` backups.
+Close all client browsers before restoring. Merge adds missing clients and
+keeps current matches by default. Choose **Replace this client** or **Keep
+both** for a match. **Replace entire collection** also removes clients absent
+from the backup from the active list. Keep the recovery folder until you
+have checked your restored data.
 
-Restore replaces the active collection with the backup's clients rather than merging collections. Clients excluded from that backup will be absent from the restored active list; the prior collection remains in a pre-restore safety folder. Browser security can tie sign-ins to a Windows user or computer, so file backup is not a guarantee of portable sign-ins.
+**Manage clients → Share → Full profile backup** saves the same verified
+`.7z` file as **Back up selected**. It includes browser session files.
+Windows and individual websites may require a new sign-in after restore.
+
+**Share → Setup only** creates a `.ctsetup` with client names, icons, manager browser
+choices and optional links. **Import setup** adds missing clients and skips
+existing names. Teammates use their own sign-ins. Review the URLs for
+private details before sharing.
 
 ## Project Layout
 
@@ -155,6 +166,11 @@ Restore replaces the active collection with the backup's clients rather than mer
 |-- ctSpaces.rc               Windows resources and version info
 |-- version.h                 Shared app/file/product version
 |-- Resource.h                Resource IDs
+|-- ClientLinks*              External work-browser links and launcher menu
+|-- ClientManagerUi.inl       Search, selection and client details
+|-- ClientSetup.h             Teammate setup files
+|-- ClientTransferUi.inl      Setup and restore previews
+|-- BackupMerge.inl           Selective restore and recovery
 |-- BackupEngine.*            Validated backup, staging, and rollback logic
 |-- InProc7z.*                In-process 7-Zip backup/default-profile helpers
 |-- ProgressUI.*              Progress dialog helpers

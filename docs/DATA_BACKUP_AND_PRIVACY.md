@@ -1,6 +1,19 @@
 # Data, Backups, and Privacy
 
-Applies to ctSpaces 6.3.6.0.
+Applies to ctSpaces 6.4.0.0.
+
+## Links and setup files
+
+Saved URLs open in the regular browser shared with Notes. Each client's
+`ctSpaces-client-links` file is inside its client folder. The shared list is
+under the main data folder. The backup includes the selected clients' files
+and the shared list. URLs can contain a tenant name, record identifier or
+temporary token. Check them before sharing.
+
+A `.ctsetup` file includes names, icons, browser choices and optional links.
+It excludes browser profiles, Notes, passwords, cookies and sessions. Import
+adds new names only. If you include shared links, the recipient gets them
+as client-specific links. See [links and transfers](CLIENT_LINKS_AND_TRANSFERS.md).
 
 ## Startup and restore checks
 
@@ -50,7 +63,7 @@ The important items are:
 | `Temp` | Disposable browser profile | One singleton across all browsers; removed before and after use |
 | `_DefBak` | Sanitizer-produced and integrity-tested starter recovery archives | Retained for recovery |
 | `Restore_Temp_<timestamp>` | Restore extraction staging area | Normally removed after restore |
-| `R0000` through `RFFFF` | The entire prior `Sites` folder | Record the exact path displayed by restore. Older `Sites_PreRestore_<timestamp>` folders remain in place. |
+| `R0000` through `RFFFF` | Clients displaced by a restore, or the previous `Sites` folder for full replacement | Keep the exact recovery path shown after restore. |
 
 Existing legacy Chromium clients are not moved into the v2 tree. Their original client root is durably bound to the first selected Chromium browser and keeps all private data in place. If Firefox is selected first, it receives a clean nested slot and the legacy root remains unbound until a Chromium browser is selected. Additional browsers always receive separate clean nested slots.
 
@@ -98,9 +111,9 @@ The temporary profile is removed before each launch and again after the browser 
 
 Temporary browsing is not guaranteed secure deletion. Browser processes, antivirus tools, Windows indexing, crash files, or storage behavior can delay deletion or leave recoverable disk traces. Use it for convenience, not for handling data that requires forensic-grade removal.
 
-## Export All Data
+## Back up clients
 
-`Back Up All Client Data` creates a validated 7-Zip archive containing the selected clients below `Sites` and a ctSpaces manifest.
+`Back up clients` creates a validated 7-Zip archive containing the selected clients below `Sites` and a ctSpaces manifest.
 
 - Every supported browser process using a selected client's profile must be closed first, including one started manually with that ctSpaces profile path. Excluded clients may remain open. An unreadable or indeterminate relevant process blocks export, and ctSpaces repeats the selected-client check immediately before archive creation. Restore checks the whole `Sites` collection instead.
 - The searchable client selection includes archived clients. Select all clients for a complete backup, or uncheck clients to exclude them.
@@ -119,18 +132,18 @@ shown in the message until you have checked the saved backup.
 
 ## Restore Data
 
-`Restore Client Data` accepts current manifested `.7z` backups. It also accepts older `.zip` backups through a backward-compatible legacy path.
+`Restore backup` accepts current manifested `.7z` backups. It also accepts older `.zip` backups through a backward-compatible legacy path.
 
-The restore process:
+ctSpaces checks the following before and during restore.
 
 1. Requires every supported browser process using a profile below `Sites` to be closed; an unreadable or indeterminate relevant process blocks restore.
 2. Inspects a current backup for traversal/absolute/device paths, duplicates, unsafe item types, unreasonable item counts and declared sizes, and available staging space.
 3. Extracts into a fresh `Restore_Temp_<unique-token>` directory while checking archive integrity. Temporary extraction and verification support longer paths without raising the final client-folder limits.
 4. Verifies the ctSpaces manifest and profile count.
-5. Moves the current `Sites` folder to an unused name in the same directory, such as `R7A2F`. Each name consists of `R` and four hexadecimal digits.
-6. Moves the staged data into place and rolls back the folder swap if replacement fails.
+5. Shows the clients and saved links in a preview. Merge keeps matching clients and adds missing ones by default. Replace a match to move only that client to recovery, or choose **Keep both** for a numbered copy. Full replacement moves the previous collection to a separate folder such as `R7A2F`.
+6. Installs the selected folders and attempts to reverse earlier moves if a move fails. The optional shared-link update adds missing names only. A problem saving shared links is reported separately from the restore result.
 
-The pre-restore folder is intentionally retained. After the restored clients have been checked, a maintainer can archive or remove old pre-restore folders according to the organization's retention policy.
+When a restore displaces data, ctSpaces retains the recovery folder. After the restored clients have been checked, a maintainer can archive or remove old pre-restore folders according to the organization's retention policy.
 
 Extraction failures report their actual cause and archive item when available.
 A file-creation error does not establish archive corruption. A genuinely

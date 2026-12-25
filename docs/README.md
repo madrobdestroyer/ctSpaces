@@ -1,11 +1,13 @@
 # ctSpaces Documentation
 
-These documents describe ctSpaces **6.3.6.0** on the `cpp` branch. Start with the
+These documents describe ctSpaces **6.4.0.0** on the `cpp` branch. Start with the
 [current project handoff](PROJECT_HANDOFF.md) for release identity, local review
 paths, tested coverage, known limitations, standing decisions and continuation
 instructions. Versioned local review reports describe their historical binaries.
 
 ## For People Using ctSpaces
+
+- [Client links and transfers](CLIENT_LINKS_AND_TRANSFERS.md) explains work-browser links, Manage clients, backup choices and setup sharing.
 
 - [Guided Walkthrough](GUIDED_WALKTHROUGH.md): optional first-run help, the read-only Quick tour over real controls, replaying topics, and per-feature update indicators.
 - [User Guide](USER_GUIDE.md): everyday use, independent browser slots, pins, tabs, shortcuts, rename/archive, icons, themes, temporary browsing, and profile tools.
@@ -19,6 +21,9 @@ instructions. Versioned local review reports describe their historical binaries.
 ## For Maintainers
 
 - [Current Project Handoff](PROJECT_HANDOFF.md): start here before continuing work; current release, evidence, boundaries, product decisions and housekeeping receipts.
+- [6.4.0.0 Release Notes](../RELEASE_NOTES_6.4.0.0.md) include update steps and checksums.
+- [6.4.0.0 Release Validation](RELEASE_VALIDATION_6.4.0.0.md) describes the tested builds, transfer cases and limits.
+
 - [6.3.6.0 Release Validation](RELEASE_VALIDATION_6.3.6.0.md) covers client selection, profile startup, package identity and test limits.
 - [6.3.6.0 Release Notes](../RELEASE_NOTES_6.3.6.0.md) include the update steps and checksums.
 - [6.3.5.0 Release Validation](RELEASE_VALIDATION_6.3.5.0.md): exact backup-restore repair, fresh checks and version-only provenance from the preceding broader scan.

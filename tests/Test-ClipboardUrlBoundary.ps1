@@ -22,7 +22,7 @@ function Extract-ProductionFunction([string]$Start,[string]$End){
  return $source.Substring($a,$b-$a).Trim()
 }
 $url=Extract-ProductionFunction 'static bool IsValidWebUrl(const std::wstring &url) {' 'static bool SetFirefoxStartupPreference('
-$clipboard=Extract-ProductionFunction 'static std::optional<std::wstring> GetClipboardWebUrl() {' 'static bool OpenWebUrlForClient('
+$clipboard=Extract-ProductionFunction 'static std::optional<std::wstring> ReadClipboardAddressText() {' 'static bool OpenWebUrlForClient('
 $generated=Join-Path $artifacts 'ClipboardUrlBoundary.generated.inl'
 [IO.File]::WriteAllText($generated,$url+"`r`n`r`n"+$clipboard+"`r`n",[Text.UTF8Encoding]::new($false))
 [pscustomobject]@{Source=$sourcePath;SourceSha256=(Get-FileHash -LiteralPath $sourcePath).Hash;WebAddressSha256=(Get-FileHash -LiteralPath (Join-Path $root 'WebAddress.h')).Hash;Generated=$generated;GeneratedSha256=(Get-FileHash -LiteralPath $generated).Hash;Boundary='Only synthetic clipboard APIs; shared WebAddress.h and WinHttpCrackUrl, no network session.'}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $artifacts 'production-extraction.json')

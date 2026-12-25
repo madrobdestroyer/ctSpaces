@@ -128,7 +128,8 @@ bool VerifyPinnedChild(HANDLE parent, HANDLE child,
 
 bool PinConfigAncestors(const std::filesystem::path &configPath,
                         std::vector<std::unique_ptr<ConfigPathLease>> &leases,
-                        ConfigPathLease &original, std::wstring *details) {
+                        ConfigPathLease &original, std::wstring *details,
+                        std::span<const std::wstring_view> creationAnchors) {
   const auto absolute = std::filesystem::absolute(configPath).lexically_normal();
   std::filesystem::path part = absolute.root_path();
   bool needsChild = false;
@@ -175,16 +176,50 @@ bool PinConfigAncestors(const std::filesystem::path &configPath,
   if (!needsChild)
     return true;
 
-  // Bridge the last directory to the delete-on-close sentinel. A missing
-  // file, link or pending rename cannot provide this guarantee.
+  // Bridge the last directory to the delete-on-close sentinel. An existing
+  // target must always pass its own checks, including sharing and link count.
   original.file = CreateFileW(absolute.c_str(), GENERIC_READ, FILE_SHARE_READ,
                               nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT,
                               nullptr);
+  const DWORD openError = original.file == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+  if (openError == ERROR_FILE_NOT_FOUND && !creationAnchors.empty()) {
+    // A new metadata file cannot yet hold its parent nonempty. An existing
+    // schema marker or child directory can provide the same guarantee. Pin
+    // it without delete sharing and verify the resolved NTFS paths *before*
+    // creating anything. The caller keeps this handle until the sentinel exists.
+    for (const auto name : creationAnchors) {
+      if (name.empty() || name.back() == L'.' || name.back() == L' ' ||
+          name.find_first_of(L"\\/:*?\"<>|") != name.npos || name.find(L'\0') != name.npos)
+        return changed();
+      const std::filesystem::path leaf(name);
+      if (leaf.has_parent_path() || leaf.has_root_path()) return changed();
+      if (_wcsicmp(leaf.c_str(), absolute.filename().c_str()) == 0) continue;
+      ConfigPathLease child;
+      child.file = CreateFileW((absolute.parent_path() / leaf).c_str(), GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+      if (child.file == INVALID_HANDLE_VALUE) continue;
+      BY_HANDLE_FILE_INFORMATION entry{};
+      if (GetFileType(child.file) != FILE_TYPE_DISK ||
+          !GetFileInformationByHandle(child.file, &entry) ||
+          (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+          (!(entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && entry.nNumberOfLinks != 1) ||
+          !VerifyPinnedChild(leases.back()->file, child.file, leaf))
+        return changed();
+      original.file = child.file;
+      child.file = INVALID_HANDLE_VALUE;
+      return true;
+    }
+    StoreFailure(details, L"Close other programs using this folder and try again. "
+                          L"No existing item could be verified for the first save",
+                 ERROR_SHARING_VIOLATION);
+    return false;
+  }
   BY_HANDLE_FILE_INFORMATION info{};
   if (original.file == INVALID_HANDLE_VALUE ||
       !GetFileInformationByHandle(original.file, &info)) {
     StoreFailure(details, L"The existing settings file could not be secured",
-                 GetLastError());
+                 original.file == INVALID_HANDLE_VALUE ? openError : GetLastError());
     return false;
   }
   if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY |
@@ -752,7 +787,8 @@ static bool MutateFileAtomically(const std::filesystem::path &configPath,
                              const IniStageMutation &mutation,
                              bool normalizeIni, size_t maximumBytes,
                              bool allowCreate,
-                             std::wstring *errorDetails) {
+                             std::wstring *errorDetails,
+                             std::span<const std::wstring_view> creationAnchors = {}) {
   if (errorDetails)
     errorDetails->clear();
   if (!mutation || configPath.empty() || !configPath.has_filename() ||
@@ -768,7 +804,8 @@ static bool MutateFileAtomically(const std::filesystem::path &configPath,
   ConfigPathLease directorySentinel;
   {
     ConfigPathLease original;
-    if (!PinConfigAncestors(configPath, ancestry, original, errorDetails) ||
+    if (!PinConfigAncestors(configPath, ancestry, original, errorDetails,
+                            allowCreate ? creationAnchors : std::span<const std::wstring_view>{}) ||
         !ProtectConfigDirectoryContents(configPath, directorySentinel, errorDetails))
       return false;
   }
@@ -1120,9 +1157,10 @@ bool MutateIniFileAtomically(const std::filesystem::path &configPath,
 bool MutateRawFileAtomically(const std::filesystem::path &path,
                              const IniStageMutation &mutation,
                              size_t maximumBytes, bool allowCreate,
-                             std::wstring *errorDetails) {
+                             std::wstring *errorDetails,
+                             std::span<const std::wstring_view> creationAnchors) {
   return MutateFileAtomically(path, mutation, false,
-                             maximumBytes, allowCreate, errorDetails);
+                             maximumBytes, allowCreate, errorDetails, creationAnchors);
 }
 
 bool ApplyIniMutationsAtomically(
