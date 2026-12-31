@@ -1,0 +1,24 @@
+#include <windows.h>
+#include "../version.h"
+
+1 VERSIONINFO
+ FILEVERSION CTSPACES_VERSION_NUMBER
+ PRODUCTVERSION CTSPACES_VERSION_NUMBER
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileVersion", CTSPACES_VERSION_TEXT "\0"
+            VALUE "ProductVersion", CTSPACES_VERSION_TEXT "\0"
+            VALUE "FileDescription", "ctSpaces isolated update test\0"
+            VALUE "ProductName", "ctSpaces\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

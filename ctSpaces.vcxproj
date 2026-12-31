@@ -1,0 +1,291 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{47fbff4d-542c-4744-a09b-c193caa993bd}</ProjectGuid>
+    <RootNamespace>ctSpaces</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <OutDir>$(SolutionDir)dist\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)build\ctSpaces\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <OutDir>$(SolutionDir)dist\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)build\ctSpaces\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutDir>$(SolutionDir)dist\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)build\ctSpaces\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <OutDir>$(SolutionDir)dist\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)build\ctSpaces\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
+      <Optimization>Disabled</Optimization>
+      <FavorSizeOrSpeed>Neither</FavorSizeOrSpeed>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>uxtheme.lib;$(CoreLibraryDependencies);%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <Optimization>MinSpace</Optimization>
+      <FavorSizeOrSpeed>Size</FavorSizeOrSpeed>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
+      <Optimization>Disabled</Optimization>
+      <FavorSizeOrSpeed>Neither</FavorSizeOrSpeed>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>uxtheme.lib;$(CoreLibraryDependencies);%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(OutDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalOptions>/WHOLEARCHIVE:7zip.lib %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <ControlFlowGuard>Guard</ControlFlowGuard>
+      <PreprocessorDefinitions>NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <Optimization>MinSpace</Optimization>
+      <FavorSizeOrSpeed>Size</FavorSizeOrSpeed>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(OutDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalOptions>/GUARD:CF /CETCOMPAT /WHOLEARCHIVE:7zip.lib %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalOptions>/bigobj /utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <AdditionalOptions>/PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="BackupEngine.h" />
+    <ClInclude Include="BackupProgressUi.h" />
+    <ClInclude Include="BackupSelectionUi.inl" />
+    <ClInclude Include="BrowserTitle.h" />
+    <ClInclude Include="BrowserPreferencesJson.h" />
+    <ClInclude Include="BrowserTabLayoutUi.inl" />
+    <ClInclude Include="FirefoxPreferences.h" />
+    <ClInclude Include="BrowserProcessExit.h" />
+    <ClInclude Include="TransientProfileIdentity.h" />
+    <ClInclude Include="ClientShortcutName.h" />
+    <ClInclude Include="ClientNameComparison.h" />
+    <ClInclude Include="ClientPreferenceEncoding.h" />
+    <ClInclude Include="ClientActivity.h" />
+    <ClInclude Include="ClientTabLayout.h" />
+    <ClInclude Include="ClientLinks.h" />
+    <ClInclude Include="ClientManagerUi.inl" />
+    <ClInclude Include="ClientTransferUi.inl" />
+    <ClInclude Include="ClientSetupUi.inl" />
+    <ClInclude Include="ClientSetup.h" />
+    <ClInclude Include="ClientLinkImport.h" />
+    <ClInclude Include="ClientBookmarks.h" />
+    <ClInclude Include="BrowserBookmarkStorage.h" />
+    <ClInclude Include="BackupMerge.inl" />
+    <ClInclude Include="ClientLinksUi.inl" />
+    <ClInclude Include="ClientWorkspace.h" />
+    <ClInclude Include="ClientWorkspaceUi.inl" />
+    <ClInclude Include="ClientNotes.h" />
+    <ClInclude Include="ConfigPersistence.h" />
+    <ClInclude Include="GuidedWalkthrough.h" />
+    <ClInclude Include="InProc7z.h" />
+    <ClInclude Include="RestoreIoPath.h" />
+    <ClInclude Include="CleanupResultPages.h" />
+    <ClInclude Include="OwnerDrawUi.h" />
+    <ClInclude Include="NotesEditorUi.h" />
+    <ClInclude Include="NotesFindModel.h" />
+    <ClInclude Include="NotesUndo.h" />
+    <ClInclude Include="NotesFindUi.inl" />
+    <ClInclude Include="NotesSpelling.h" />
+    <ClInclude Include="NotesSpellingUi.inl" />
+    <ClInclude Include="WebAddress.h" />
+    <ClInclude Include="NotesMarkdown.h" />
+    <ClInclude Include="NotesMarkdownUi.inl" />
+    <ClInclude Include="NotesTextTools.h" />
+    <ClInclude Include="NotesEditingExtras.inl" />
+    <ClInclude Include="NotesWorkspaceUi.inl" />
+    <ClInclude Include="NotesAppTransaction.inl" />
+    <ClInclude Include="NotesInspectorUi.inl" />
+    <ClInclude Include="NotesProductivityUi.inl" />
+    <ClInclude Include="NotesCodeUi.inl" />
+    <ClInclude Include="NotesTemplatesUi.inl" />
+    <ClInclude Include="ProgressUI.h" />
+    <ClInclude Include="Resource.h" />
+    <ClInclude Include="SiblingStageName.h" />
+    <ClInclude Include="targetver.h" />
+    <ClInclude Include="theme.h" />
+    <ClInclude Include="UpdateService.h" />
+    <ClInclude Include="UpdateTrust.h" />
+    <ClInclude Include="UpdateInstaller.inl" />
+    <ClInclude Include="UpdateUi.inl" />
+    <ClInclude Include="version.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="BackupEngine.cpp" />
+    <ClCompile Include="BrowserPreferencesJson.cpp" />
+    <ClCompile Include="ConfigPersistence.cpp" />
+    <ClCompile Include="GuidedWalkthrough.cpp" />
+    <ClCompile Include="ctSpaces.cpp">
+      <PreprocessorDefinitions>CTSPACES_ENABLE_UPDATES;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="UpdateService.cpp" />
+    <ClCompile Include="3p\7zip\CPP\7zip\Compress\DeflateDecoder.cpp" />
+    <ClCompile Include="3p\7zip\CPP\7zip\Compress\LzOutWindow.cpp" />
+    <ClCompile Include="InProc7z.cpp" />
+    <ClCompile Include="ProgressUI.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="ctSpaces.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <Image Include="icons\addico_b.ico" />
+    <Image Include="icons\addico_w.ico" />
+    <Image Include="icons\broom.ico" />
+    <Image Include="icons\browser.ico" />
+    <Image Include="icons\color_b.ico" />
+    <Image Include="icons\color_w.ico" />
+    <Image Include="icons\config_b.ico" />
+    <Image Include="icons\config_w.ico" />
+    <Image Include="icons\appmark.ico" />
+    <Image Include="icons\delete_b.ico" />
+    <Image Include="icons\delete_w.ico" />
+    <Image Include="icons\editdef_b.ico" />
+    <Image Include="icons\editdef_w.ico" />
+    <Image Include="icons\InfinityRND.ico" />
+    <Image Include="icons\info_b.ico" />
+    <Image Include="icons\info_w.ico" />
+    <Image Include="icons\noimg_b.ico" />
+    <Image Include="icons\noimg_w.ico" />
+    <Image Include="icons\nuke.ico" />
+    <Image Include="icons\refresh_b.ico" />
+    <Image Include="icons\refresh_w.ico" />
+    <Image Include="icons\temp_b.ico" />
+    <Image Include="icons\temp_w.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Default.7z" />
+    <None Include="tools\Sanitize-DefaultProfileDirectory.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="7zip\Format7z.vcxproj">
+      <Project>{14B24093-DD2A-42BA-AD03-85BB06DBCE13}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>
