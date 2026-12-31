@@ -2,11 +2,12 @@
 
 ## For people using ctSpaces
 
-If you use 6.5 or earlier, install 6.6.0.0 from the ZIP once. From then on,
+If you use 6.5 or earlier, install 6.6.1.0 from the ZIP once. From then on,
 the installed launcher looks for a newer public release when you use it.
 Choose **Update** to close ctSpaces, download and verify the app, install it
 and reopen it. Choose **Later** to leave your session alone. You can always
-check from **Settings → Help → Check for updates**.
+check from **Settings → Help → Check for updates**. This asks GitHub for
+a fresh result even if ctSpaces checked today or you chose **Later**.
 
 The update prompt waits until the launcher is in front and client sessions,
 Notes and other work are closed. Save your work and close those windows

@@ -214,6 +214,20 @@ int main() {
   CheckFlow(requests == 1, "no immediate recheck");
   lastChecked -= 86401;
   CheckFlow(Due(), "daily recheck");
+
+  Reset();
+  checkStatus = Status::Current;
+  Tick(fakeLauncher);
+  Poll();
+  CheckFlow(requests == 1 && !Due(), "successful automatic check starts the daily interval");
+  checkStatus = Status::Available;
+  Manual(fakeLauncher);
+  CheckFlow(requests == 2 && offered == 1 && !downloads && alive,
+            "manual check finds a new release during the daily interval");
+  Manual(fakeLauncher);
+  CheckFlow(requests == 3 && offered == 2 && !downloads && alive,
+            "manual check polls again immediately after Later");
+
   for (auto s : {Status::Current, Status::Unavailable, Status::Invalid}) {
     Reset();
     checkStatus = s;

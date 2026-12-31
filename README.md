@@ -7,8 +7,9 @@ your work account without opening that page inside a client profile.
 
 ## Install ctSpaces 6.6 for Windows x64
 
-[Download the 6.6.0.0 ZIP](https://github.com/madrobdestroyer/ctSpaces/releases/download/v6.6.0.0/ctSpaces6.6.0.0.zip).
-Close client windows, Notes and the launcher. Extract the ZIP, run
+[Download the 6.6.1.0 ZIP](https://github.com/madrobdestroyer/ctSpaces/releases/download/v6.6.1.0/ctSpaces6.6.1.0.zip).
+Already on 6.6? Choose **Update** when prompted. For a manual install,
+close client windows, Notes and the launcher. Extract the ZIP, run
 `ctSpaces.exe` and choose **Yes**. Existing clients and settings stay in place.
 Earlier versions need this manual install once to receive future update prompts.
 

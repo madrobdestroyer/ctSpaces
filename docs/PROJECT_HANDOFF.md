@@ -4,6 +4,11 @@ The [version header](../version.h) sets the build version. Use the
 [developer guide](DEVELOPER_GUIDE.md) for the source layout and the
 [test guide](../qa/README.md) for regression coverage.
 
+## Release 6.6.1.0
+
+About shows the full installed version. The launcher title keeps the short
+major and minor version. Installed 6.6.0.0 copies can update in the app.
+
 ## Release 6.6.0.0
 
 This is the first release with the signed in-app updater. Install it once

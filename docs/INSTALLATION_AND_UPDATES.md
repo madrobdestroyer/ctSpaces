@@ -1,6 +1,6 @@
 # Installation And Updates
 
-Applies to ctSpaces 6.6.0.0.
+Applies to ctSpaces 6.6.1.0.
 
 ## Requirements
 
@@ -42,7 +42,7 @@ Client profiles are stored in the same Local AppData tree whether the executable
 
 ## Moving from 6.5 or earlier
 
-Install 6.6.0.0 once from the ZIP by following the manual steps below.
+Install 6.6.1.0 once from the ZIP by following the manual steps below.
 There is no need to uninstall, export clients, or restore a backup to upgrade
 on the same Windows account.
 

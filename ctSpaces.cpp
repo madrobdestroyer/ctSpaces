@@ -23083,7 +23083,7 @@ static INT_PTR CALLBACK AboutDlgProc(HWND hDlg, UINT msg, WPARAM wParam,
     const int wText = rc.right - xText - margin;
 
     HWND hTitle =
-        ensureStatic(kIdTitle, APP_TITLE.c_str(), SS_LEFT | SS_NOPREFIX, xText,
+        ensureStatic(kIdTitle, L"ctSpaces v" CTSPACES_VERSION_WTEXT, SS_LEFT | SS_NOPREFIX, xText,
                      yTop, wText, MulDiv(24, dpi, 96));
 
     const wchar_t *byText =

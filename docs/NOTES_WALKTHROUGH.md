@@ -1,6 +1,6 @@
 # Using Client Notes, step by step
 
-Applies to ctSpaces 6.6.0.0. See the [User Guide](USER_GUIDE.md) for current
+Applies to ctSpaces 6.6.1.0. See the [User Guide](USER_GUIDE.md) for current
 controls and [Notes tools](NOTES_PRODUCTIVITY.md) for editing shortcuts.
 
 The in-app guide has fourteen topics, including quick capture, searchable More actions,

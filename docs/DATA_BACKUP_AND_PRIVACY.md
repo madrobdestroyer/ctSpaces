@@ -1,6 +1,6 @@
 # Data, Backups, and Privacy
 
-Applies to ctSpaces 6.6.0.0.
+Applies to ctSpaces 6.6.1.0.
 
 ## What goes into a transfer
 

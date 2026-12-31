@@ -1,6 +1,6 @@
 # Client links, Manage clients and transfers
 
-For **ctSpaces 6.6.0.0**. Use 6.5 or later on both PCs to share favorites, bookmarks
+For **ctSpaces 6.6.1.0**. Use 6.5 or later on both PCs to share favorites, bookmarks
 and suggested links to open with a client. The recipient can also use
 **Links only** and **Add + update** with saved links from older setup files.
 

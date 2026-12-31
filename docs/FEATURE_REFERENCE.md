@@ -15,7 +15,7 @@ An Edge, Chrome or Brave profile may need its startup settings updated while
 other clients are already up to date. Older builds could get stuck at that
 step if a different program had a folder open for writing.
 
-Update to **6.6.0.0**, then reopen the same client with the same browser.
+Update to **6.6.1.0**, then reopen the same client with the same browser.
 If Windows still reports a sharing conflict, close the browser for that
 client, wait a few seconds and try again. Leave the client folder and its
 `Preferences` file intact. If it keeps happening, record the full message,
@@ -347,7 +347,7 @@ ctSpaces includes:
 
 - Per-user install under `%LOCALAPPDATA%`; administrator rights are not required for the normal path.
 - Optional Start Menu, Desktop, and current-user startup entries.
-- A short display label `6.6`, backed by the current four-part Windows version `6.6.0.0` used for install/update comparisons.
+- A short display label `6.6`, backed by the current four-part Windows version `6.6.1.0` used for install/update comparisons.
 - Newer, same-version, and older external copies have distinct prompts.
 - Updates stage the new executable beside the installed copy and retry replacement.
 - Relaunch waits for the updater process to exit before acquiring the single-instance mutex.
