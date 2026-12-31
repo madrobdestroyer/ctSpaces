@@ -1,6 +1,6 @@
 # Developer Guide
 
-This guide describes ctSpaces 6.5. Use the [QA guide](../qa/README.md) to plan verification.
+This guide describes ctSpaces 6.6. Use the [QA guide](../qa/README.md) to plan verification.
 
 ## Client startup and setup packages
 
@@ -497,7 +497,7 @@ version once for that release; never increment it for each build, test attempt,
 or user-reported issue. Review builds must use a separate output directory so
 published packages remain intact.
 
-1. Set the four-part Windows release version consistently in the numeric, narrow and wide definitions in `version.h`. The short display label can remain `6.5` across patch releases; change it only when the intended visible release label changes.
+1. Set the four-part Windows release version consistently in the numeric, narrow and wide definitions in `version.h`. The short display label can remain `6.6` across patch releases; change it only when the intended visible release label changes.
 2. Update the readme, the affected guides, and the release notes. Record what was tested.
 3. Build `Release|x64` and confirm zero warnings and errors.
 4. Run the full non-browser test block above, including both Default sanitizers, BrowserPreferencesJson, ConfigPersistence, archive round-trip, workflow, rename/shortcut transactions, shortcut filename boundaries, Restore-tabs, and external-profile-use checks.

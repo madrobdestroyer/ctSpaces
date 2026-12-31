@@ -86,7 +86,7 @@ opens from **Open**, **Enter** or a pinned client.
 
 ## Set up a new teammate
 
-1. Use 6.5 on both PCs for bookmarks and automatic links.
+1. Use 6.5 or later on both PCs for bookmarks and automatic links.
    Give each client's **Docs** link its own documentation URL.
 2. In **Manage clients**, check the names on the left. Choose **Share →
    Setup only**. Review bookmarks, folders and saved links for private

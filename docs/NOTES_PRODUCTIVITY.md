@@ -1,6 +1,6 @@
 # Notes productivity guide
 
-Applies to ctSpaces 6.5.0.0. The [User Guide](USER_GUIDE.md) describes the complete
+Applies to ctSpaces 6.6.0.0. The [User Guide](USER_GUIDE.md) describes the complete
 Notes workspace.
 
 In 6.3.6.0, two adjacent link captions stay separate even if their addresses

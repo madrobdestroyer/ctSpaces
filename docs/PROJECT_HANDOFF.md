@@ -4,6 +4,13 @@ The [version header](../version.h) sets the build version. Use the
 [developer guide](DEVELOPER_GUIDE.md) for the source layout and the
 [test guide](../qa/README.md) for regression coverage.
 
+## Release 6.6.0.0
+
+This is the first release with the signed in-app updater. Install it once
+from the one-EXE ZIP. Preserve the existing Windows data directory, the
+trusted verification key, and the release naming format for later upgrades.
+See [Installation and updates](INSTALLATION_AND_UPDATES.md).
+
 ## Behavior to preserve
 
 - **Manage clients** owns startup choices, profile actions, setup import,

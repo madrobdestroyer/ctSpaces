@@ -1,6 +1,6 @@
 # Installation And Updates
 
-Applies to ctSpaces 6.5.0.0.
+Applies to ctSpaces 6.6.0.0.
 
 ## Requirements
 
@@ -40,6 +40,12 @@ Client profiles are stored in the same Local AppData tree whether the executable
 | Desktop shortcut | Current user's Desktop as `ctSpaces.lnk` |
 | Optional startup entry | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\ctSpaces` |
 
+## Moving from 6.5 or earlier
+
+Install 6.6.0.0 once from the ZIP by following the manual steps below.
+There is no need to uninstall, export clients, or restore a backup to upgrade
+on the same Windows account.
+
 ## Update from the launcher
 
 Choose **Update** when prompted or use **Help → Check for updates**. Save
@@ -57,7 +63,7 @@ public release is available.
 3. Get the approved ZIP from your team, verify its checksum and extract it.
 4. Run `ctSpaces.exe` and select **Yes** in the **Update ctSpaces** prompt.
 5. After the launcher restarts, check the file version in Windows if you need
-   to confirm the update. The short label is **6.5**.
+   to confirm the update. The short label is **6.6**.
 
 The update process changes the executable and may update the shared new-client starter template. It does not replace existing `Sites\<ClientName>` containers or move legacy Chromium data into new browser slots.
 

@@ -2,7 +2,7 @@
 
 ## For people using ctSpaces
 
-You only need the first build with the updater installed once. From then on,
+If you use 6.5 or earlier, install 6.6.0.0 from the ZIP once. From then on,
 the installed launcher looks for a newer public release when you use it.
 Choose **Update** to close ctSpaces, download and verify the app, install it
 and reopen it. Choose **Later** to leave your session alone. You can always

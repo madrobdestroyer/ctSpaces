@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Applies to ctSpaces 6.5.0.0.
+Applies to ctSpaces 6.6.0.0.
 
 ## A Client Name Is Rejected
 

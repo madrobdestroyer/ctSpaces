@@ -1,6 +1,6 @@
 # Guided walkthrough and feature updates
 
-In ctSpaces **6.5.0.0**, open **Gear → Help** for **Quick tour**,
+In ctSpaces **6.6.0.0**, open **Gear → Help** for **Quick tour**,
 **Guided walkthrough** and **What's new**.
 
 The built-in guide explains ctSpaces without performing any client operations.

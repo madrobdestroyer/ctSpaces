@@ -5,6 +5,13 @@ Give each client a separate set of browser profiles, notes, and startup
 choices. A saved work link opens in your regular browser, where you can use
 your work account without opening that page inside a client profile.
 
+## Install ctSpaces 6.6 for Windows x64
+
+[Download the 6.6.0.0 ZIP](https://github.com/madrobdestroyer/ctSpaces/releases/download/v6.6.0.0/ctSpaces6.6.0.0.zip).
+Close client windows, Notes and the launcher. Extract the ZIP, run
+`ctSpaces.exe` and choose **Yes**. Existing clients and settings stay in place.
+Earlier versions need this manual install once to receive future update prompts.
+
 ## Open a client
 
 1. Search for the client, press **Down** to select the match, then press
@@ -38,8 +45,8 @@ Read [Updates and recovery](docs/UPDATES.md) for release instructions.
 
 ## Build and verify
 
-The version in [version.h](version.h) identifies the source. This repository
-does not include a prebuilt installer. Use an approved build for installation.
+The version in [version.h](version.h) identifies the source. Use the ZIP above
+for installation or build from source with the steps below.
 
 On Windows, install Visual Studio with the C++ desktop workload, the v145
 toolset, and a Windows SDK. Run these commands in a Visual Studio developer

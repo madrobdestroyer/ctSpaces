@@ -1,11 +1,11 @@
 # Data, Backups, and Privacy
 
-Applies to ctSpaces 6.5.0.0.
+Applies to ctSpaces 6.6.0.0.
 
 ## What goes into a transfer
 
-Use ctSpaces 6.5 on both PCs for **Setup only** with web bookmarks and
-suggested work links. The recipient needs 6.5 for **Links only** or
+Use ctSpaces 6.5 or later on both PCs for **Setup only** with web bookmarks and
+suggested work links. The recipient needs 6.5 or later for **Links only** or
 **Add + update**. Both can read saved links from older setups.
 
 | Contents | Setup only | Full profile backup |

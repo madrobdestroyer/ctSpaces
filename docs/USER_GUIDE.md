@@ -1,6 +1,6 @@
 # ctSpaces User Guide
 
-This guide covers ctSpaces 6.5. For setup and version prompts, see
+This guide covers ctSpaces 6.6. For setup and version prompts, see
 [Installation and updates](INSTALLATION_AND_UPDATES.md). Use **Help → Check for updates** to check for a newer release.
 
 ## When just one profile reports Windows error 32
@@ -9,7 +9,7 @@ An Edge, Chrome or Brave profile may need its startup settings updated while
 other clients are already up to date. Older builds could get stuck at that
 step if a different program had a folder open for writing.
 
-Update to **6.5.0.0**, then reopen the same client with the same browser.
+Update to **6.6.0.0**, then reopen the same client with the same browser.
 If Windows still reports a sharing conflict, close the browser for that
 client, wait a few seconds and try again. Leave the client folder and its
 `Preferences` file intact. If it keeps happening, record the full message,
